@@ -1,0 +1,142 @@
+"use client";
+
+import { useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { apiFetch, useData } from "@/lib/use-data";
+import type { UserSettings } from "@/lib/types";
+
+const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+export default function AjustesPage() {
+  const { data, loading, error, refresh } = useData();
+  const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
+  if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
+  if (!data) return null;
+
+  const current: UserSettings = settings || data.user.settings;
+
+  function patch(partial: Partial<UserSettings>) {
+    setSettings({ ...current, ...partial });
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setNotice("");
+    try {
+      await apiFetch("/api/settings", "PATCH", current);
+      setNotice("Ajustes guardados");
+      setSettings(null);
+      await refresh();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function triggerJobs() {
+    setBusy(true);
+    setNotice("");
+    try {
+      const res = await apiFetch<{ actions: string[] }>("/api/jobs/trigger", "POST");
+      setNotice(res.actions.length ? `Avisos enviados: ${res.actions.join(", ")}` : "No había avisos pendientes para esta hora.");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AppShell userName={data.user.first_name}>
+      <div className="space-y-5 max-w-3xl">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Ajustes y notificaciones</h1>
+          <p className="text-sm text-slate-500">Todas las horas se interpretan en America/Bogota (UTC−5)</p>
+        </div>
+        {notice && <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{notice}</div>}
+
+        <form onSubmit={save} className="card p-5 space-y-4">
+          <h2 className="font-semibold text-sm">Notificaciones de Telegram</h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={current.notifications_enabled} onChange={(e) => patch({ notifications_enabled: e.target.checked })} />
+              Activar notificaciones
+            </label>
+            <div>
+              <label className="label">Recordatorio diario</label>
+              <input type="time" className="input" value={current.reminder_time} onChange={(e) => patch({ reminder_time: e.target.value })} />
+            </div>
+            <label className="flex items-center gap-2 text-sm pb-2">
+              <input type="checkbox" checked={current.reminder_enabled} onChange={(e) => patch({ reminder_enabled: e.target.checked })} />
+              Enviar recordatorio
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end border-t border-slate-100 pt-4">
+            <label className="flex items-center gap-2 text-sm pb-2">
+              <input type="checkbox" checked={current.summary_enabled} onChange={(e) => patch({ summary_enabled: e.target.checked })} />
+              Enviar resumen
+            </label>
+            <div>
+              <label className="label">Frecuencia</label>
+              <select className="select" value={current.summary_frequency} onChange={(e) => patch({ summary_frequency: e.target.value as "daily" | "weekly" })}>
+                <option value="daily">Diario</option>
+                <option value="weekly">Semanal</option>
+              </select>
+            </div>
+            <div>
+              <label className="label">Hora</label>
+              <input type="time" className="input" value={current.summary_time} onChange={(e) => patch({ summary_time: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Día (semanal)</label>
+              <select className="select" value={current.summary_weekday} onChange={(e) => patch({ summary_weekday: Number(e.target.value) })}>
+                {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end border-t border-slate-100 pt-4">
+            <div>
+              <label className="label">Avisar al llegar al % del presupuesto</label>
+              <input className="input" type="number" min="10" max="200" value={current.budget_alert_pct} onChange={(e) => patch({ budget_alert_pct: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label className="label">Presupuesto global mensual (0 = sin límite)</label>
+              <input className="input" type="number" min="0" value={current.global_budget} onChange={(e) => patch({ global_budget: Number(e.target.value) })} />
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4 flex items-center justify-between">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={current.llm_enabled} onChange={(e) => patch({ llm_enabled: e.target.checked })} />
+              Usar IA (Gemini) para frases libres <span className="text-xs text-slate-400">· requiere GEMINI_API_KEY</span>
+            </label>
+            <button className="btn btn-primary" disabled={busy}>Guardar cambios</button>
+          </div>
+        </form>
+
+        <div className="card p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold text-sm">Probar notificaciones ahora</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Ejecuta la misma rutina que Vercel Cron cada hora.</p>
+          </div>
+          <button onClick={triggerJobs} disabled={busy} className="btn btn-ghost">▶ Ejecutar tareas</button>
+        </div>
+
+        <div className="card p-5 text-sm text-slate-600 space-y-1">
+          <h2 className="font-semibold text-slate-800 mb-2">Tu chat de Telegram</h2>
+          <p>Vinculado como usuario <code>{data.user.id}</code> · chat <code>{data.user.chat_id}</code></p>
+          <p>Comandos útiles: <code>/resumen</code>, <code>/cuentas</code>, <code>/presupuestos</code>, <code>/ajustes</code>, <code>/deshacer</code>, <code>/probar</code>.</p>
+        </div>
+      </div>
+    </AppShell>
+  );
+}

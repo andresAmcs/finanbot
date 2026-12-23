@@ -1,0 +1,116 @@
+# Mis Finanzas · COP + Telegram
+
+Gestor de finanzas personal en pesos colombianos con **registro por lenguaje natural en Telegram**, **app web** y **notificaciones automáticas**. Pensado para desplegarse gratis en **Vercel + Supabase**.
+
+## Qué incluye
+
+- **Bot de Telegram**: escribes `café 3.500 nequi`, `pagué arriendo 1.200.000 ayer débito`, `recibí nómina 4.200.000`, `transferí 50.000 de efectivo a nequi`, `taxi 18k hoy`.
+- **Confirmación inmediata** con botones para cambiar categoría, cambiar cuenta o deshacer.
+- **Notificaciones**: confirmación al registrar, recordatorio diario de registrar gastos, resumen diario/semanal, alertas de presupuesto (80% y exceso), recordatorios de pagos recurrentes (con botón Sí/No) y aviso de pago de tarjeta de crédito.
+- **Parser híbrido**: reglas locales sin coste para la mayoría de frases + Gemini opcional (capa gratuita) para lenguaje libre.
+- **App web** protegida con *Iniciar sesión con Telegram*: dashboard con gráficos, tabla de movimientos con filtros y CSV, presupuestos por categoría, cuentas y transferencias, reglas recurrentes y ajustes de notificaciones.
+- **Zona horaria** `America/Bogota` y formato COP en todos los mensajes.
+- Horarios y frecuencia de avisos **configurables desde `/ajustes` en el bot o en la app web**.
+
+---
+
+## Puesta en marcha (paso a paso)
+
+### 1. Crear el bot de Telegram
+
+1. Habla con [@BotFather](https://t.me/BotFather) y envía `/newbot`.
+2. Guarda el **token** (`TELEGRAM_BOT_TOKEN`) y el **usuario del bot** sin `@` (`NEXT_PUBLIC_TELEGRAM_BOT_USERNAME`).
+3. Genera `TELEGRAM_WEBHOOK_SECRET` con `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`. Telegram solo acepta en ese secreto letras, números, `_` y `-` (sin `:` ni otros símbolos; por eso **no** sirve el token del bot).
+4. Abre el chat con tu bot y envía `/start` **después** de configurar el webhook (paso 5). Eso vincula tu ID de Telegram y siembra las 5 cuentas y categorías iniciales.
+
+> Para el botón *Iniciar sesión con Telegram* de la web, configura el dominio cuando ya tengas la URL de Vercel:
+> `/setdomain` → `tu-app.vercel.app` (sin `https://` ni barra final). En `localhost` ese botón no funciona; usa el acceso de pruebas `DEV_LOGIN_CODE`.
+
+### 2. Crear el proyecto en Supabase
+
+1. Crea un proyecto gratuito en [supabase.com](https://supabase.com) (región cercana, p. ej. *South America (São Paulo)*).
+2. En **SQL Editor**, pega y ejecuta el contenido de [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql).
+3. Copia las dos credenciales:
+   - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`: está en **Project Settings → General** (arriba, `https://<project-ref>.supabase.co`) o pulsando el botón **Connect** en la cabecera del proyecto.
+   - **Secret key** → `SUPABASE_SERVICE_ROLE_KEY`: en **Project Settings → API Keys**, dentro de **Secret keys** (empieza por `sb_secret_...`; si ves una *legacy* `service_role` JWT, también sirve). Nunca la pongas en variables `NEXT_PUBLIC_` ni la compartas. La *Publishable key* **no** sirve para este proyecto.
+
+### 3. Configurar variables de entorno
+
+```bash
+cp .env.example .env.local
+```
+
+Completa `.env.local`:
+
+| Variable | Dónde obtenerla |
+| --- | --- |
+| `TELEGRAM_BOT_TOKEN` | @BotFather |
+| `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` | @BotFather (sin `@`) |
+| `TELEGRAM_WEBHOOK_SECRET` | Inventa una cadena larga y aleatoria |
+| `NEXT_PUBLIC_APP_URL` | URL de Vercel, ej. `https://finanzas-xyz.vercel.app` |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → API |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → API |
+| `APP_SECRET` | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `CRON_SECRET` | Otra cadena aleatoria (Vercel también la genera; defínela tú para probar en local) |
+| `DEV_LOGIN_CODE` | Código temporal para entrar en `localhost` |
+| `GEMINI_API_KEY` | **Opcional** · [aistudio.google.com](https://aistudio.google.com/app/apikey) |
+
+### 4. Probar en local
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run dev
+```
+
+Entra en `http://localhost:3000/login` con `DEV_LOGIN_CODE`.
+Para probar el webhook localmente necesitas una URL pública (p. ej. `ngrok http 3000`), configurar `NEXT_PUBLIC_APP_URL` con ella y registrar el webhook:
+
+```bash
+curl -X POST http://localhost:3000/api/telegram/set-webhook \
+  -H "x-setup-secret: TU_APP_SECRET"
+```
+
+Puedes forzar la ejecución de notificaciones desde **Ajustes → Ejecutar tareas** o con `/probar` en el bot.
+
+### 5. Desplegar en Vercel
+
+1. Sube el proyecto a GitHub y créalo en [vercel.com](https://vercel.com).
+2. Añade **todas** las variables de entorno en *Project Settings → Environment Variables*.
+3. `vercel.json` ya incluye el Cron cada hora (`0 * * * *`), que despacha recordatorios, resúmenes, presupuestos y recurrentes según la hora de Bogotá configurada por usuario.
+4. Tras el despliegue, registra el webhook de Telegram:
+
+```bash
+curl -X POST https://TU-APP.vercel.app/api/telegram/set-webhook \
+  -H "x-setup-secret: TU_APP_SECRET"
+```
+
+5. Configura `/setdomain` en @BotFather con el dominio de Vercel y envía `/start` a tu bot.
+
+### 6. (Opcional) Activar IA para frases libres
+
+Añade `GEMINI_API_KEY` en Vercel y activa la opción en `/ajustes` o en la app web. El bot seguirá usando reglas locales primero y solo llamará a Gemini cuando no esté seguro, por lo que el consumo en la capa gratuita es mínimo.
+
+---
+
+## Comandos del bot
+
+| Comando | Qué hace |
+| --- | --- |
+| `/start` | Vincula tu cuenta y crea cuentas/categorías iniciales |
+| `/ayuda` | Ejemplos de lenguaje natural |
+| `/resumen [YYYY-MM]` | Ingresos, gastos, balance y desglose del mes |
+| `/cuentas` | Saldos de todas tus cuentas |
+| `/presupuestos` | Estado de los presupuestos del mes |
+| `/recurrentes` / `/pendientes` | Reglas recurrentes y confirmaciones pendientes |
+| `/ajustes` | Horarios, frecuencia, presupuesto global e IA |
+| `/deshacer` | Elimina el último movimiento registrado |
+| `/probar` | Ejecuta las tareas de notificación al instante |
+
+## Notas y límites del plan gratuito
+
+- **Supabase Free** pausa el proyecto tras 7 días sin actividad; cualquier uso del bot o la web lo reactiva automáticamente (puede tardar unos segundos).
+- **Vercel Hobby** permite 1 Cron por hora; por eso `/api/cron/run` se ejecuta a las `:00` y decide qué avisos tocan según la hora `America/Bogota` de cada usuario. En el plan gratuito elige horas en punto (`20:00`, `21:00`); si configuras minutos distintos de `:00`, añade un Cron externo gratuito (p. ej. cron-job.org) cada 5–15 minutos llamando a `/api/cron/run` con `Authorization: Bearer TU_CRON_SECRET`, o pasa al plan Pro y cambia el schedule en `vercel.json`.
+- **No hay sincronización bancaria**: los saldos se derivan de los movimientos que registras por chat o por la web.
+- Todos los datos viven en **tu propio proyecto de Supabase**; no se envían a ningún tercero salvo la llamada opcional a Gemini cuando activas la IA.

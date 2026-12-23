@@ -1,0 +1,30 @@
+{
+  "name": "finanzas-telegram",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gestor de finanzas personal en COP con registro por lenguaje natural en Telegram y app web",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "next": "15.5.31",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "recharts": "^3.11.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.18",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.18",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.3"
+  }
+}

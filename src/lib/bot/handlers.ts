@@ -1,0 +1,486 @@
+import { mergeSettings } from "../defaults";
+import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
+import { advanceDue, adjustTime, runJobs } from "../jobs/run";
+import { parseNaturalLanguage } from "../parser";
+import {
+  createTransaction,
+  deleteTransaction,
+  ensureUser,
+  getAccounts,
+  getCategories,
+  getMonthlySnapshot,
+  getRecurringRules,
+  getTransactions,
+  getUser,
+  updateTransaction,
+  updateUserSettings,
+} from "../repo";
+import { expandId, shortId } from "../shortid";
+import { answerCallbackQuery, bold, editMessageText, sendMessage, type TelegramUpdate } from "../telegram";
+import type { AccountRow, CategoryRow, TransactionRow, UserRow, UserSettings } from "../types";
+import { mainMenu, settingsKeyboard, txActions } from "./keyboards";
+
+const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+function prettyDate(dateStr: string): string {
+  const [, m, d] = dateStr.split("-");
+  return `${Number(d)} ${MONTHS_ES[Number(m) - 1]}`;
+}
+
+function settingsText(user: UserRow): string {
+  const s = mergeSettings(user.settings);
+  const days = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+  return [
+    bold("⚙️ Ajustes de notificaciones"),
+    `Recordatorio diario: ${s.reminder_enabled ? s.reminder_time : "desactivado"}`,
+    `Resumen: ${s.summary_enabled ? (s.summary_frequency === "daily" ? "diario" : `semanal (${days[s.summary_weekday]})`) : "desactivado"} a las ${s.summary_time}`,
+    `Alerta de presupuesto: ${s.budget_alert_pct}%`,
+    `Presupuesto global: ${s.global_budget > 0 ? formatCOP(s.global_budget) : "sin límite"}`,
+    `Interpretación con IA: ${s.llm_enabled ? "activada" : "desactivada"}`,
+    `Notificaciones: ${s.notifications_enabled ? "activas" : "en pausa"}`,
+  ].join("\n");
+}
+
+async function confirmationText(tx: TransactionRow, accounts: AccountRow[], categories: CategoryRow[]): Promise<string> {
+  const acc = accounts.find((a) => a.id === tx.account_id);
+  const toAcc = accounts.find((a) => a.id === tx.to_account_id);
+  const cat = categories.find((c) => c.id === tx.category_id);
+  const verb = tx.type === "income" ? "Ingreso" : tx.type === "transfer" ? "Transferencia" : "Gasto";
+  const lines = [
+    `✅ ${bold(verb + " registrado")}`,
+    `${bold(tx.description)} · ${cat?.name || (tx.type === "transfer" ? "entre cuentas" : "Sin categoría")}`,
+    `${bold(formatCOP(tx.amount))} · ${acc?.name || "Cuenta"}${toAcc ? ` → ${toAcc.name}` : ""} · ${prettyDate(tx.occurred_on)}`,
+  ];
+  if (acc) lines.push(`Saldo ${acc.name}: ${formatCOP(acc.balance)}`);
+  return lines.join("\n");
+}
+
+/** Reconstruye el texto de confirmación tras editar categoría o cuenta. */
+async function refreshConfirmation(
+  chatId: number,
+  messageId: number,
+  tx: TransactionRow,
+  note?: string,
+): Promise<void> {
+  const [accounts, categories] = await Promise.all([getAccounts(tx.user_id), getCategories(tx.user_id)]);
+  const text = (await confirmationText(tx, accounts, categories)) + (note ? `\n\n${note}` : "");
+  await editMessageText(chatId, messageId, text, {
+    reply_markup: { inline_keyboard: txActions(shortId(tx.id)) },
+  });
+}
+
+async function showSummary(user: UserRow, chatId: number, monthDate: string): Promise<void> {
+  const snapshot = await getMonthlySnapshot(user.id, monthDate);
+  const categories = await getCategories(user.id);
+  const s = mergeSettings(user.settings);
+  const lines = [
+    bold(`📊 Resumen ${monthDate.slice(0, 7)}`),
+    `Ingresos: ${bold(formatCOP(snapshot.income))}`,
+    `Gastos: ${bold(formatCOP(snapshot.expense))}`,
+    `Balance: ${bold(formatCOP(snapshot.net))}`,
+    `Movimientos: ${snapshot.transactionCount}`,
+  ];
+  if (snapshot.byCategory.length) {
+    lines.push("", bold("Gastos por categoría"));
+    for (const c of snapshot.byCategory.slice(0, 8)) {
+      const budgetText = c.budget > 0 ? ` (presupuesto ${formatCOP(c.budget)})` : "";
+      lines.push(`• ${c.name}: ${formatCOP(c.amount)}${budgetText}`);
+    }
+  }
+  if (s.global_budget > 0) {
+    const pct = Math.round((snapshot.expense / s.global_budget) * 100);
+    lines.push("", `Presupuesto global: ${pct}% de ${formatCOP(s.global_budget)}`);
+  }
+  await sendMessage(chatId, lines.join("\n"), { reply_markup: { inline_keyboard: mainMenu() } });
+}
+
+async function showAccounts(user: UserRow, chatId: number): Promise<void> {
+  const accounts = await getAccounts(user.id);
+  const lines = [bold("💳 Cuentas y saldos")];
+  for (const a of accounts) {
+    const extra = a.type === "credit" && a.credit_limit
+      ? ` · cupo ${formatCOP(a.credit_limit)}, disponible ${formatCOP(toNumber(a.credit_limit) + toNumber(a.balance))}`
+      : "";
+    lines.push(`• ${a.name}: ${bold(formatCOP(a.balance))}${extra}`);
+  }
+  await sendMessage(chatId, lines.join("\n"), { reply_markup: { inline_keyboard: mainMenu() } });
+}
+
+async function showBudgets(user: UserRow, chatId: number): Promise<void> {
+  const s = mergeSettings(user.settings);
+  const categories = await getCategories(user.id);
+  const from = `${todayInBogota().slice(0, 7)}-01`;
+  const txs = await getTransactions(user.id, { from });
+  const spent = new Map<string, number>();
+  for (const t of txs) {
+    if (t.type === "expense" && t.category_id) {
+      spent.set(t.category_id, (spent.get(t.category_id) || 0) + toNumber(t.amount));
+    }
+  }
+  const budgeted = categories.filter((c) => c.kind === "expense" && toNumber(c.budget_monthly) > 0);
+  const lines = [bold("🎯 Presupuestos del mes")];
+  if (budgeted.length === 0) {
+    lines.push("Aún no hay presupuestos por categoría. Puedes definirlos en la app web → Presupuestos.");
+  } else {
+    for (const c of budgeted) {
+      const used = spent.get(c.id) || 0;
+      const budget = toNumber(c.budget_monthly);
+      const pct = Math.round((used / budget) * 100);
+      const icon = pct > 100 ? "🚨" : pct >= s.budget_alert_pct ? "⚠️" : "✅";
+      lines.push(`${icon} ${c.name}: ${formatCOP(used)} / ${formatCOP(budget)} (${pct}%)`);
+    }
+  }
+  if (s.global_budget > 0) {
+    const total = txs.filter((t) => t.type === "expense").reduce((sum, t) => sum + toNumber(t.amount), 0);
+    lines.push("", `Global: ${formatCOP(total)} / ${formatCOP(s.global_budget)}`);
+  }
+  await sendMessage(chatId, lines.join("\n"), { reply_markup: { inline_keyboard: mainMenu() } });
+}
+
+async function showRecurring(user: UserRow, chatId: number, onlyPending = false): Promise<void> {
+  const rules = (await getRecurringRules(user.id)).filter((r) => !onlyPending || r.pending_confirmation);
+  const accounts = await getAccounts(user.id);
+  const lines = [bold(onlyPending ? "⏳ Confirmaciones pendientes" : "🔁 Gastos e ingresos recurrentes")];
+  if (rules.length === 0) {
+    lines.push(onlyPending ? "No tienes confirmaciones pendientes." : "No hay reglas recurrentes. Créalas en la app web → Recurrentes.");
+  } else {
+    for (const r of rules) {
+      const acc = accounts.find((a) => a.id === r.account_id);
+      lines.push(
+        `• ${r.name}: ${formatCOP(r.amount)} · ${r.frequency} · próx. ${formatDateHuman(r.next_due)} · ${acc?.name || ""}${r.pending_confirmation ? " ⏳" : ""}`,
+      );
+    }
+  }
+  const pendingButtons = rules
+    .filter((r) => r.pending_confirmation)
+    .map((r) => [
+      { text: `✅ ${r.name}`, callback_data: `rec:yes:${shortId(r.id)}:${r.next_due}` },
+      { text: `⏭️ Omitir`, callback_data: `rec:no:${shortId(r.id)}:${r.next_due}` },
+    ]);
+  await sendMessage(chatId, lines.join("\n"), {
+    reply_markup: { inline_keyboard: pendingButtons.length ? [...pendingButtons, ...mainMenu()] : mainMenu() },
+  });
+}
+
+async function handleSection(user: UserRow, chatId: number, section: string): Promise<void> {
+  switch (section) {
+    case "resumen":
+      return showSummary(user, chatId, todayInBogota());
+    case "cuentas":
+      return showAccounts(user, chatId);
+    case "presupuestos":
+      return showBudgets(user, chatId);
+    case "recurrentes":
+      return showRecurring(user, chatId);
+    case "pendientes":
+      return showRecurring(user, chatId, true);
+    case "ajustes":
+      return sendMessage(chatId, settingsText(user), {
+        reply_markup: { inline_keyboard: settingsKeyboard(user.settings.llm_enabled, user.settings.notifications_enabled) },
+      });
+    case "ayuda":
+      return sendMessage(
+        chatId,
+        [
+          bold("❓ Cómo usar el bot"),
+          "Escribe tu gasto o ingreso en lenguaje natural:",
+          "• <code>café 3.500 nequi</code>",
+          "• <code>pagué arriendo 1.200.000 ayer débito</code>",
+          "• <code>recibí nómina 4.200.000</code>",
+          "• <code>transferí 50.000 de efectivo a nequi</code>",
+          "• <code>taxi 18k hoy</code>",
+          "",
+          bold("Comandos"),
+          "/resumen · /cuentas · /presupuestos · /recurrentes",
+          "/pendientes · /ajustes · /deshacer · /probar",
+          "",
+          "Después de registrar puedes cambiar la categoría, la cuenta o deshacer con los botones.",
+        ].join("\n"),
+        { reply_markup: { inline_keyboard: mainMenu() } },
+      );
+  }
+}
+
+async function handleCommand(
+  user: UserRow,
+  chatId: number,
+  cmd: string,
+  arg: string,
+  messageId: number,
+): Promise<void> {
+  switch (cmd) {
+    case "start":
+      await sendMessage(
+        chatId,
+        `¡Hola, ${user.first_name}! 👋 Tu gestor de finanzas en COP está listo.\n\nEscribe algo como <code>café 3.500 nequi</code> para registrar tu primer movimiento, o usa el menú:`,
+        { reply_markup: { inline_keyboard: mainMenu() } },
+      );
+      return;
+    case "ayuda":
+    case "help":
+      return handleSection(user, chatId, "ayuda");
+    case "resumen": {
+      const month = /^\d{4}-\d{2}$/.test(arg) ? arg : todayInBogota().slice(0, 7);
+      return showSummary(user, chatId, month);
+    }
+    case "cuentas":
+      return showAccounts(user, chatId);
+    case "presupuestos":
+      return showBudgets(user, chatId);
+    case "recurrentes":
+      return showRecurring(user, chatId);
+    case "pendientes":
+      return showRecurring(user, chatId, true);
+    case "ajustes":
+      return handleSection(user, chatId, "ajustes");
+    case "deshacer": {
+      const { data, error } = await (await import("../supabase")).db()
+        .from("transactions")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        await sendMessage(chatId, "No hay movimientos para deshacer.");
+        return;
+      }
+      await deleteTransaction(user.id, (data as TransactionRow).id);
+      await sendMessage(chatId, `↩️ Deshice <b>${(data as TransactionRow).description}</b> (${formatCOP((data as TransactionRow).amount)}).`);
+      return;
+    }
+    case "probar": {
+      const results = await runJobs();
+      const actions = results.flatMap((r) => r.actions);
+      await sendMessage(chatId, actions.length
+        ? `🔔 Tareas ejecutadas:\n${actions.map((a) => "• " + a).join("\n")}`
+        : "🔔 Tareas ejecutadas: no había avisos pendientes para esta hora.");
+      return;
+    }
+    default:
+      await sendMessage(chatId, "No reconozco ese comando. Envía /ayuda para ver las opciones.", {
+        reply_markup: { inline_keyboard: mainMenu() },
+      });
+  }
+}
+
+async function handleNaturalText(user: UserRow, chatId: number, text: string): Promise<void> {
+  const [accounts, categories] = await Promise.all([getAccounts(user.id), getCategories(user.id)]);
+  const parsed = await parseNaturalLanguage(text, {
+    accounts,
+    categories,
+    llmEnabled: user.settings.llm_enabled,
+  });
+
+  if (parsed.amount <= 0) {
+    await sendMessage(
+      chatId,
+      "No encontré un monto en tu mensaje 🤔\nPrueba con: <code>café 3.500 nequi</code> o <code>pagué taxi 18.000 efectivo</code>",
+      { reply_markup: { inline_keyboard: mainMenu() } },
+    );
+    return;
+  }
+
+  if (parsed.type === "transfer" && !parsed.toAccountId) {
+    await sendMessage(
+      chatId,
+      "Para una transferencia indica la cuenta destino, por ejemplo:\n<code>transferí 50.000 de efectivo a nequi</code>",
+    );
+    return;
+  }
+
+  const tx = await createTransaction(user.id, {
+    accountId: parsed.accountId,
+    toAccountId: parsed.toAccountId,
+    categoryId: parsed.categoryId || null,
+    type: parsed.type,
+    amount: parsed.amount,
+    description: parsed.description,
+    occurredOn: parsed.occurredOn,
+    source: "telegram",
+    rawMessage: text,
+  });
+
+  const note = parsed.needsReview
+    ? "⚠️ No estuve seguro de la categoría; ajústala aquí 👇"
+    : undefined;
+  await sendNewConfirmation(chatId, tx, note);
+}
+
+/** Mensaje inicial de confirmación (con botones de edición). */
+async function sendNewConfirmation(chatId: number, tx: TransactionRow, note?: string): Promise<void> {
+  const [accounts, categories] = await Promise.all([getAccounts(tx.user_id), getCategories(tx.user_id)]);
+  const text = (await confirmationText(tx, accounts, categories)) + (note ? `\n\n${note}` : "");
+  await sendMessage(chatId, text, {
+    reply_markup: { inline_keyboard: txActions(shortId(tx.id)) },
+  });
+}
+
+async function handleCallback(
+  userId: number,
+  chatId: number,
+  messageId: number,
+  callbackQueryId: string,
+  data: string,
+): Promise<void> {
+  const user = await getUser(userId);
+  if (!user) return;
+  const parts = data.split(":");
+
+  if (parts[0] === "menu") {
+    await answerCallbackQuery(callbackQueryId, "");
+    return handleSection(user, chatId, parts[1]);
+  }
+
+  // Confirmación / edición de movimientos
+  if (parts[0] === "tx") {
+    const txId = expandId(parts[2] || "");
+    if (!txId) return answerCallbackQuery(callbackQueryId, "Enlace inválido");
+    const { data: txRaw } = await (await import("../supabase")).db()
+      .from("transactions").select("*").eq("id", txId).eq("user_id", userId).maybeSingle();
+    if (!txRaw) return answerCallbackQuery(callbackQueryId, "El movimiento ya no existe");
+    const tx = txRaw as TransactionRow;
+
+    if (parts[1] === "undo") {
+      await deleteTransaction(userId, txId);
+      await answerCallbackQuery(callbackQueryId, "Movimiento eliminado");
+      await editMessageText(chatId, messageId, `↩️ Movimiento eliminado: ${bold(tx.description)} · ${formatCOP(tx.amount)}`);
+      return;
+    }
+
+    if (parts[1] === "cat") {
+      const categories = (await getCategories(userId)).filter((c) =>
+        tx.type === "income" ? c.kind === "income" : c.kind === "expense",
+      );
+      const buttons = categories.map((c) => [{ text: c.name, callback_data: `tx:setcat:${parts[2]}:${shortId(c.id)}` }]);
+      await answerCallbackQuery(callbackQueryId, "");
+      await editMessageText(chatId, messageId, `✏️ Elige categoría para ${bold(tx.description)}:`, {
+        reply_markup: { inline_keyboard: buttons },
+      });
+      return;
+    }
+
+    if (parts[1] === "setcat") {
+      const catId = expandId(parts[3] || "");
+      if (!catId) return answerCallbackQuery(callbackQueryId, "Categoría inválida");
+      const updated = await updateTransaction(userId, txId, { category_id: catId });
+      await answerCallbackQuery(callbackQueryId, "Categoría actualizada");
+      await refreshConfirmation(chatId, messageId, updated);
+      return;
+    }
+
+    if (parts[1] === "acc") {
+      const accounts = await getAccounts(userId);
+      const buttons = accounts.map((a) => [{ text: a.name, callback_data: `tx:setacc:${parts[2]}:${shortId(a.id)}` }]);
+      await answerCallbackQuery(callbackQueryId, "");
+      await editMessageText(chatId, messageId, `💳 Elige cuenta para ${bold(tx.description)}:`, {
+        reply_markup: { inline_keyboard: buttons },
+      });
+      return;
+    }
+
+    if (parts[1] === "setacc") {
+      const accId = expandId(parts[3] || "");
+      if (!accId) return answerCallbackQuery(callbackQueryId, "Cuenta inválida");
+      const updated = await updateTransaction(userId, txId, { account_id: accId });
+      await answerCallbackQuery(callbackQueryId, "Cuenta actualizada");
+      await refreshConfirmation(chatId, messageId, updated);
+      return;
+    }
+  }
+
+  // Confirmación de recurrentes
+  if (parts[0] === "rec" && (parts[1] === "yes" || parts[1] === "no")) {
+    const ruleId = expandId(parts[2] || "");
+    const due = parts[3] || "";
+    if (!ruleId) return answerCallbackQuery(callbackQueryId, "Enlace inválido");
+    const { db } = await import("../supabase");
+    const { data: ruleRaw } = await db().from("recurring_rules").select("*").eq("id", ruleId).eq("user_id", userId).maybeSingle();
+    if (!ruleRaw) return answerCallbackQuery(callbackQueryId, "La regla ya no existe");
+    const rule = ruleRaw as import("../types").RecurringRuleRow;
+    if (!rule.pending_confirmation) return answerCallbackQuery(callbackQueryId, "Ya fue procesada");
+
+    const nextDue = advanceDue(rule.next_due, rule.frequency, rule.day_of_month);
+    if (parts[1] === "yes") {
+      await createTransaction(userId, {
+        accountId: rule.account_id,
+        categoryId: rule.category_id,
+        type: rule.type,
+        amount: toNumber(rule.amount),
+        description: rule.name,
+        occurredOn: rule.next_due,
+        source: "recurring",
+        recurringId: rule.id,
+      });
+      await db().from("recurring_rules")
+        .update({ next_due: nextDue, last_posted_on: due, pending_confirmation: false })
+        .eq("id", rule.id);
+      await answerCallbackQuery(callbackQueryId, "Registrado");
+      await editMessageText(chatId, messageId, `✅ ${bold(rule.name)} registrado por ${formatCOP(rule.amount)}\nPróxima fecha: ${formatDateHuman(nextDue)}`);
+    } else {
+      await db().from("recurring_rules")
+        .update({ next_due: nextDue, pending_confirmation: false })
+        .eq("id", rule.id);
+      await answerCallbackQuery(callbackQueryId, "Omitido");
+      await editMessageText(chatId, messageId, `⏭️ ${bold(rule.name)} omitido\nPróxima fecha: ${formatDateHuman(nextDue)}`);
+    }
+    return;
+  }
+
+  // Ajustes
+  if (parts[0] === "set") {
+    const s = mergeSettings(user.settings);
+    const patch: Partial<UserSettings> = {};
+    if (data === "set:rem:-30") patch.reminder_time = adjustTime(s.reminder_time, -30);
+    if (data === "set:rem:+30") patch.reminder_time = adjustTime(s.reminder_time, 30);
+    if (data === "set:sum:+30") patch.summary_time = adjustTime(s.summary_time, 30);
+    if (data === "set:sum:-30") patch.summary_time = adjustTime(s.summary_time, -30);
+    if (data === "set:sum:freq") patch.summary_frequency = s.summary_frequency === "daily" ? "weekly" : "daily";
+    if (data === "set:sum:day") patch.summary_weekday = (s.summary_weekday + 1) % 7;
+    if (data === "set:llm:toggle") patch.llm_enabled = !s.llm_enabled;
+    if (data === "set:all:toggle") patch.notifications_enabled = !s.notifications_enabled;
+    if (data === "set:done") {
+      await answerCallbackQuery(callbackQueryId, "Ajustes guardados");
+      await editMessageText(chatId, messageId, "✅ Ajustes guardados");
+      return;
+    }
+    const updated = await updateUserSettings(userId, patch);
+    await answerCallbackQuery(callbackQueryId, "Actualizado");
+    await editMessageText(chatId, messageId, settingsText(updated), {
+      reply_markup: { inline_keyboard: settingsKeyboard(updated.settings.llm_enabled, updated.settings.notifications_enabled) },
+    });
+    return;
+  }
+
+  await answerCallbackQuery(callbackQueryId, "");
+}
+
+export async function handleUpdate(update: TelegramUpdate): Promise<void> {
+  const msg = update.message || update.edited_message;
+  if (msg?.from && !msg.from.is_bot && (msg.text || msg.caption)) {
+    const user = await ensureUser(msg.from.id, msg.chat.id, msg.from.username, msg.from.first_name);
+    const text = (msg.text || msg.caption || "").trim();
+    if (text.startsWith("/")) {
+      const [rawCmd, ...rest] = text.split(/\s+/);
+      const cmd = rawCmd.split("@")[0].slice(1).toLowerCase();
+      await handleCommand(user, msg.chat.id, cmd, rest.join(" ").trim(), msg.message_id);
+    } else {
+      await handleNaturalText(user, msg.chat.id, text);
+    }
+  }
+
+  const cb = update.callback_query;
+  if (cb?.from) {
+    await ensureUser(cb.from.id, cb.message?.chat.id ?? cb.from.id, cb.from.username, cb.from.first_name);
+    await handleCallback(
+      cb.from.id,
+      cb.message?.chat.id ?? cb.from.id,
+      cb.message?.message_id ?? 0,
+      cb.id,
+      cb.data || "",
+    );
+  }
+}
+
+export { sendNewConfirmation };
