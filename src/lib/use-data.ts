@@ -53,7 +53,7 @@ export function useData(month?: string) {
 
 export async function apiFetch<T = unknown>(
   url: string,
-  method: "POST" | "PATCH" | "DELETE" = "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE" = "POST",
   body?: unknown,
 ): Promise<T> {
   const res = await fetch(url, {

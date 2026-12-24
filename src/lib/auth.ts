@@ -1,5 +1,6 @@
 import { createHmac, createHash, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
 import { env } from "./env";
 
 export const SESSION_COOKIE = "finanzas_session";
@@ -33,6 +34,16 @@ export function verifySessionToken(token: string | undefined): number | null {
   } catch {
     return null;
   }
+}
+
+export function setSessionCookie(res: NextResponse, userId: number): void {
+  res.cookies.set(SESSION_COOKIE, createSessionToken(userId), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 30,
+  });
 }
 
 export async function getAuthenticatedUserId(): Promise<number | null> {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSessionToken, SESSION_COOKIE } from "@/lib/auth";
+import { setSessionCookie } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { ensureUser } from "@/lib/repo";
 import { db } from "@/lib/supabase";
@@ -15,12 +15,6 @@ export async function POST(request: Request) {
   const userId = first ? Number(first.id) : 100_000_001;
   await ensureUser(userId, userId, "dev_local", "Desarrollo");
   const res = NextResponse.json({ ok: true, userId });
-  res.cookies.set(SESSION_COOKIE, createSessionToken(userId), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 7,
-  });
+  setSessionCookie(res, userId);
   return res;
 }

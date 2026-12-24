@@ -8,7 +8,8 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 - **Confirmación inmediata** con botones para cambiar categoría, cambiar cuenta o deshacer.
 - **Notificaciones**: confirmación al registrar, recordatorio diario de registrar gastos, resumen diario/semanal, alertas de presupuesto (80% y exceso), recordatorios de pagos recurrentes (con botón Sí/No) y aviso de pago de tarjeta de crédito.
 - **Parser híbrido**: reglas locales sin coste para la mayoría de frases + Gemini opcional (capa gratuita) para lenguaje libre.
-- **App web** protegida con un **código de un solo uso** que generas con `/login` en el bot (no depende del widget de Telegram): dashboard con gráficos, tabla de movimientos con filtros y CSV, presupuestos por categoría, cuentas y transferencias, reglas recurrentes y ajustes de notificaciones.
+- **App web** con **registro normal (correo + contraseña)** y también acceso con **código de un solo uso** desde `/login` del bot (sin widget de Telegram): dashboard con gráficos, tabla de movimientos con filtros y CSV, presupuestos por categoría, cuentas y transferencias, reglas recurrentes y ajustes de notificaciones.
+- **Vinculación posterior con Telegram**: entra con correo/contraseña, genera un código en *Ajustes → Vincular Telegram* y envía `/vincular CODIGO` al bot; se fusionan cuentas, categorías, movimientos y recurrentes sin perder datos.
 - **Zona horaria** `America/Bogota` y formato COP en todos los mensajes.
 - Horarios y frecuencia de avisos **configurables desde `/ajustes` en el bot o en la app web**.
 
@@ -23,12 +24,12 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 3. Genera `TELEGRAM_WEBHOOK_SECRET` con `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`. Telegram solo acepta en ese secreto letras, números, `_` y `-` (sin `:` ni otros símbolos; por eso **no** sirve el token del bot).
 4. Abre el chat con tu bot y envía `/start` **después** de configurar el webhook (paso 5). Eso vincula tu ID de Telegram y siembra las 5 cuentas y categorías iniciales.
 
-> **Acceso a la web:** envía `/login` al bot (o pulsa *🔐 Código para entrar a la web* en su menú) y escribe el código de 6 dígitos en `/login`. No hace falta configurar `/setdomain` ni el widget de Telegram; el código se entrega siempre por el chat del bot.
+> **Acceso a la web:** en `/login` puedes **crear cuenta con correo y contraseña** (mínimo 8 caracteres) o entrar con el código de 6 dígitos que te da `/login` en el bot (o el botón *🔐 Código para entrar a la web*). No hace falta configurar `/setdomain` ni el widget de Telegram. Si empiezas con correo, vincula Telegram más tarde desde *Ajustes → Vincular Telegram* y enviando `/vincular CODIGO` al bot.
 
 ### 2. Crear el proyecto en Supabase
 
 1. Crea un proyecto gratuito en [supabase.com](https://supabase.com) (región cercana, p. ej. *South America (São Paulo)*).
-2. En **SQL Editor**, pega y ejecuta el contenido de [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql) y luego el de [`supabase/migrations/002_login_codes.sql`](supabase/migrations/002_login_codes.sql) (tabla de códigos de acceso web). Si ya ejecutaste `001_init.sql` antes, basta con ejecutar `002_login_codes.sql` y el bloque final de `GRANT ALL ... TO service_role`.
+2. En **SQL Editor**, pega y ejecuta en orden [`001_init.sql`](supabase/migrations/001_init.sql), [`002_login_codes.sql`](supabase/migrations/002_login_codes.sql) (códigos de acceso) y [`003_web_accounts.sql`](supabase/migrations/003_web_accounts.sql) (cuentas de correo/contraseña y vinculación). Si ya ejecutaste las anteriores, basta con `003_web_accounts.sql` y el bloque final de `GRANT ALL ... TO service_role`.
 3. Copia las dos credenciales:
    - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`: está en **Project Settings → General** (arriba, `https://<project-ref>.supabase.co`) o pulsando el botón **Connect** en la cabecera del proyecto.
    - **Secret key** → `SUPABASE_SERVICE_ROLE_KEY`: en **Project Settings → API Keys**, dentro de **Secret keys** (empieza por `sb_secret_...`; si ves una *legacy* `service_role` JWT, también sirve). Nunca la pongas en variables `NEXT_PUBLIC_` ni la compartas. La *Publishable key* **no** sirve para este proyecto.
@@ -63,7 +64,7 @@ npm test
 npm run dev
 ```
 
-Entra en `http://localhost:3000/login` con el código que te da `/login` en el bot (o con `DEV_LOGIN_CODE`).
+Entra en `http://localhost:3000/login` creando una cuenta con correo/contraseña, o con el código que te da `/login` en el bot (o con `DEV_LOGIN_CODE`). Para unir una cuenta de correo con el bot, usa *Ajustes → Vincular Telegram* y `/vincular CODIGO`.
 Para que el bot te responda localmente necesitas una URL pública (p. ej. `ngrok http 3000`), configurar `NEXT_PUBLIC_APP_URL` con ella y registrar el webhook:
 
 ```bash
@@ -107,6 +108,7 @@ Añade `GEMINI_API_KEY` en Vercel y activa la opción en `/ajustes` o en la app 
 | `/deshacer` | Elimina el último movimiento registrado |
 | `/probar` | Ejecuta las tareas de notificación al instante |
 | `/login` | Genera un código de 6 dígitos para entrar a la app web |
+| `/vincular CODIGO` | Une este chat con tu cuenta web (código desde *Ajustes → Vincular Telegram*) |
 
 ## Notas y límites del plan gratuito
 

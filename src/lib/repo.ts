@@ -57,6 +57,34 @@ export async function ensureUser(
   return { ...data, settings: mergeSettings(data.settings) } as UserRow;
 }
 
+/** Usuario efectivo para un ID de Telegram: si está vinculado a una cuenta web, usa esa cuenta. */
+export async function ensureTelegramUser(
+  telegramId: number,
+  chatId: number,
+  username?: string | null,
+  firstName?: string,
+): Promise<UserRow> {
+  const { data: linked } = await db()
+    .from("web_accounts")
+    .select("user_id")
+    .eq("telegram_user_id", telegramId)
+    .maybeSingle();
+  if (linked) {
+    const webUser = await getUser(Number(linked.user_id));
+    if (webUser) {
+      if (webUser.chat_id !== chatId) {
+        await db()
+          .from("users")
+          .update({ chat_id: chatId, updated_at: new Date().toISOString() })
+          .eq("id", webUser.id);
+        webUser.chat_id = chatId;
+      }
+      return webUser;
+    }
+  }
+  return ensureUser(telegramId, chatId, username, firstName);
+}
+
 export async function updateUserSettings(
   userId: number,
   patch: Partial<UserSettings>,

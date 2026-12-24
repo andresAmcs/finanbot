@@ -2,12 +2,13 @@ import { mergeSettings } from "../defaults";
 import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { advanceDue, adjustTime, runJobs } from "../jobs/run";
-import { issueLoginCode } from "../login-codes";
+import { linkTelegramAccount } from "../link";
+import { consumeLinkCode, issueLoginCode } from "../login-codes";
 import { parseNaturalLanguage } from "../parser";
 import {
   createTransaction,
   deleteTransaction,
-  ensureUser,
+  ensureTelegramUser,
   getAccounts,
   getCategories,
   getMonthlySnapshot,
@@ -212,6 +213,7 @@ async function handleSection(user: UserRow, chatId: number, section: string): Pr
           bold("Comandos"),
           "/resumen · /cuentas · /presupuestos · /recurrentes",
           "/pendientes · /ajustes · /deshacer · /probar · /login",
+          "/vincular CODIGO · une este chat con tu cuenta web (Ajustes → Vincular Telegram)",
           "",
           "Después de registrar puedes cambiar la categoría, la cuenta o deshacer con los botones.",
         ].join("\n"),
@@ -271,6 +273,36 @@ async function handleCommand(
     }
     case "login":
       return sendLoginCode(user, chatId);
+    case "vincular": {
+      const code = arg.replace(/\D/g, "");
+      if (!/^\d{6}$/.test(code)) {
+        await sendMessage(
+          chatId,
+          "Para unir este chat con tu cuenta web, abre <b>Ajustes → Vincular Telegram</b>, genera un código y envíame:\n<code>/vincular 123456</code>",
+        );
+        return;
+      }
+      const targetUserId = await consumeLinkCode(code);
+      if (!targetUserId) {
+        await sendMessage(
+          chatId,
+          "Ese código no es válido, ya se usó o expiró. Genera uno nuevo en <b>Ajustes → Vincular Telegram</b>.",
+        );
+        return;
+      }
+      try {
+        await linkTelegramAccount(targetUserId, user.id, chatId, user.username);
+      } catch (err) {
+        await sendMessage(chatId, `No pude vincular: ${err instanceof Error ? err.message : "error inesperado"}`);
+        return;
+      }
+      await sendMessage(
+        chatId,
+        "✅ ¡Telegram vinculado a tu cuenta web! Ya verás aquí los movimientos del portal y podrás usar <code>/login</code> para entrar.",
+        { reply_markup: { inline_keyboard: mainMenu() } },
+      );
+      return;
+    }
     case "probar": {
       const results = await runJobs();
       const actions = results.flatMap((r) => r.actions);
@@ -480,7 +512,7 @@ async function handleCallback(
 export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   const msg = update.message || update.edited_message;
   if (msg?.from && !msg.from.is_bot && (msg.text || msg.caption)) {
-    const user = await ensureUser(msg.from.id, msg.chat.id, msg.from.username, msg.from.first_name);
+    const user = await ensureTelegramUser(msg.from.id, msg.chat.id, msg.from.username, msg.from.first_name);
     const text = (msg.text || msg.caption || "").trim();
     if (text.startsWith("/")) {
       const [rawCmd, ...rest] = text.split(/\s+/);
@@ -493,7 +525,7 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
 
   const cb = update.callback_query;
   if (cb?.from) {
-    await ensureUser(cb.from.id, cb.message?.chat.id ?? cb.from.id, cb.from.username, cb.from.first_name);
+    await ensureTelegramUser(cb.from.id, cb.message?.chat.id ?? cb.from.id, cb.from.username, cb.from.first_name);
     await handleCallback(
       cb.from.id,
       cb.message?.chat.id ?? cb.from.id,

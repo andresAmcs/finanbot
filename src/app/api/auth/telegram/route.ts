@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createSessionToken, SESSION_COOKIE, verifyTelegramLogin } from "@/lib/auth";
-import { ensureUser } from "@/lib/repo";
+import { setSessionCookie, verifyTelegramLogin } from "@/lib/auth";
+import { ensureTelegramUser } from "@/lib/repo";
 
 export async function POST(request: Request) {
   let data: Record<string, string>;
@@ -13,14 +13,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Firma de Telegram inválida o expirada" }, { status: 401 });
   }
   const id = Number(data.id);
-  const user = await ensureUser(id, id, data.username || null, data.first_name || "Usuario");
+  const user = await ensureTelegramUser(id, id, data.username || null, data.first_name || "Usuario");
   const res = NextResponse.json({ ok: true, userId: user.id });
-  res.cookies.set(SESSION_COOKIE, createSessionToken(user.id), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  setSessionCookie(res, user.id);
   return res;
 }

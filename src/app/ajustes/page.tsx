@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { apiFetch, useData } from "@/lib/use-data";
 import type { UserSettings } from "@/lib/types";
+
+const BOT_USERNAME = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "";
 
 const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 
@@ -12,6 +14,33 @@ export default function AjustesPage() {
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [linkState, setLinkState] = useState<{ linked: boolean; telegramUserId: number | null; username: string | null } | null>(null);
+  const [linkCode, setLinkCode] = useState("");
+
+  async function checkLink() {
+    try {
+      const res = await apiFetch<{ linked: boolean; telegramUserId: number | null; username: string | null }>("/api/auth/link/status", "GET");
+      setLinkState(res);
+      if (res.linked) setLinkCode("");
+    } catch {
+      // Se reintenta cuando el usuario pulse comprobar.
+    }
+  }
+
+  useEffect(() => { void checkLink(); }, []);
+
+  async function startLink() {
+    setBusy(true);
+    setNotice("");
+    try {
+      const res = await apiFetch<{ code: string; expiresInMinutes: number }>("/api/auth/link/start", "POST");
+      setLinkCode(res.code);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "No se pudo generar el código");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
   if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
@@ -131,10 +160,55 @@ export default function AjustesPage() {
           <button onClick={triggerJobs} disabled={busy} className="btn btn-ghost">▶ Ejecutar tareas</button>
         </div>
 
+        <div className="card p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-sm">Vincular Telegram</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Une esta cuenta con tu bot para registrar por chat y recibir notificaciones. Se fusionan tus datos existentes.
+              </p>
+            </div>
+            {linkState?.linked ? (
+              <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                ✅ Vinculado {linkState.username ? `@${linkState.username}` : `(ID ${linkState.telegramUserId})`}
+              </span>
+            ) : (
+              <button onClick={startLink} disabled={busy} className="btn btn-primary">
+                {linkCode ? "Generar otro código" : "Generar código"}
+              </button>
+            )}
+          </div>
+
+          {linkCode && !linkState?.linked && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm space-y-2">
+              <p>
+                1. Abre{" "}
+                {BOT_USERNAME ? (
+                  <a className="text-indigo-600 underline" href={`https://t.me/${BOT_USERNAME}`} target="_blank" rel="noreferrer">
+                    @{BOT_USERNAME}
+                  </a>
+                ) : (
+                  "tu bot de Telegram"
+                )}{" "}
+                y envía:
+              </p>
+              <p className="font-mono font-bold text-base">/vincular {linkCode}</p>
+              <p className="text-xs text-slate-600">El código dura 10 minutos y solo sirve una vez.</p>
+              <button onClick={() => { void checkLink(); void refresh(); }} className="btn btn-ghost">
+                Ya lo envié · Comprobar
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="card p-5 text-sm text-slate-600 space-y-1">
           <h2 className="font-semibold text-slate-800 mb-2">Tu chat de Telegram</h2>
-          <p>Vinculado como usuario <code>{data.user.id}</code> · chat <code>{data.user.chat_id}</code></p>
-          <p>Comandos útiles: <code>/resumen</code>, <code>/cuentas</code>, <code>/presupuestos</code>, <code>/ajustes</code>, <code>/deshacer</code>, <code>/probar</code>.</p>
+          {data.user.chat_id > 0 ? (
+            <p>Vinculado como usuario <code>{data.user.id}</code> · chat <code>{data.user.chat_id}</code></p>
+          ) : (
+            <p>Aún sin Telegram vinculado. Usa la tarjeta <b>Vincular Telegram</b> de arriba para activar el bot y las notificaciones.</p>
+          )}
+          <p>Comandos útiles: <code>/resumen</code>, <code>/cuentas</code>, <code>/presupuestos</code>, <code>/ajustes</code>, <code>/deshacer</code>, <code>/probar</code>, <code>/login</code>.</p>
         </div>
       </div>
     </AppShell>

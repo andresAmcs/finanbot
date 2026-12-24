@@ -76,7 +76,8 @@ async function buildSummaryText(user: UserRow, monthDate: string): Promise<strin
 async function processUser(user: UserRow, now: Date): Promise<JobResult> {
   const actions: string[] = [];
   const settings = mergeSettings(user.settings);
-  if (!settings.notifications_enabled) return { userId: user.id, actions };
+  // Cuentas web sin Telegram vinculado no tienen chat al que enviar avisos.
+  if (!settings.notifications_enabled || user.chat_id <= 0) return { userId: user.id, actions };
 
   const date = todayInBogota(now);
   const time = timeInBogota(now);
@@ -221,7 +222,7 @@ async function updateRuleAfterPosting(rule: RecurringRuleRow, nextDue: string, p
     .eq("id", rule.id);
 }
 
-/** Ejecuta todas las tareas programadas para todos los usuarios (llamado por Vercel Cron cada hora). */
+/** Ejecuta todas las tareas programadas para todos los usuarios (llamado por /api/cron/run). */
 export async function runJobs(now: Date = new Date()): Promise<JobResult[]> {
   if (!env.isConfigured()) return [];
   const { db } = await import("../supabase");
