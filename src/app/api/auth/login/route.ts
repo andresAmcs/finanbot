@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { setSessionCookie } from "@/lib/auth";
+import { clearAuthAttempts, clientKey, consumeAuthAttempt } from "@/lib/rate-limit";
 import { findWebAccountByEmail, verifyPassword } from "@/lib/web-auth";
 
 const LoginSchema = z.object({
@@ -9,6 +10,14 @@ const LoginSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const key = `login:${clientKey(request)}`;
+  if (!(await consumeAuthAttempt(key, 10))) {
+    return NextResponse.json(
+      { ok: false, error: "Demasiados intentos. Inténtalo de nuevo en unos minutos." },
+      { status: 429 },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -25,6 +34,7 @@ export async function POST(request: Request) {
     if (!account || !(await verifyPassword(parsed.data.password, account.password_hash))) {
       return NextResponse.json({ ok: false, error: "Correo o contraseña incorrectos" }, { status: 401 });
     }
+    await clearAuthAttempts(key);
     const res = NextResponse.json({ ok: true, userId: account.user_id, email: account.email });
     setSessionCookie(res, account.user_id);
     return res;

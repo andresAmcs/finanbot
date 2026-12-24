@@ -3,7 +3,8 @@ import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { advanceDue, adjustTime, runJobs } from "../jobs/run";
 import { linkTelegramAccount } from "../link";
-import { consumeLinkCode, issueLoginCode } from "../login-codes";
+import { issueLoginCode } from "../login-codes";
+import { clearAuthAttempts, consumeAuthAttempt } from "../rate-limit";
 import { parseNaturalLanguage } from "../parser";
 import {
   createTransaction,
@@ -283,6 +284,11 @@ async function handleCommand(
       return sendLoginCode(user, chatId);
     case "vincular": {
       try {
+        const limitKey = `vincular:${chatId}`;
+        if (!(await consumeAuthAttempt(limitKey, 10))) {
+          await sendMessage(chatId, "Demasiados intentos de vinculación. Inténtalo de nuevo en unos minutos.");
+          return;
+        }
         const code = arg.replace(/\D/g, "");
         if (!/^\d{6}$/.test(code)) {
           await sendMessage(
@@ -291,22 +297,22 @@ async function handleCommand(
           );
           return;
         }
-        const targetUserId = await consumeLinkCode(code);
-        if (!targetUserId) {
+        const result = await linkTelegramAccount(code, user.id, chatId, user.username);
+        if (result === "invalid_code") {
           await sendMessage(
             chatId,
             "Ese código no es válido, ya se usó o expiró. Genera uno nuevo en <b>Ajustes → Vincular Telegram</b>.",
           );
           return;
         }
-        if (targetUserId === user.id) {
+        if (result === "same_account") {
           await sendMessage(
             chatId,
             "Ese código se generó desde una sesión de Telegram, no desde tu cuenta de correo. Cierra sesión en la web, entra con <b>correo y contraseña</b> y genera un código nuevo en <b>Ajustes → Vincular Telegram</b>.",
           );
           return;
         }
-        await linkTelegramAccount(targetUserId, user.id, chatId, user.username);
+        await clearAuthAttempts(limitKey);
         await sendMessage(
           chatId,
           "✅ ¡Telegram vinculado a tu cuenta web! Ya verás aquí los movimientos del portal y podrás usar <code>/login</code> para entrar.",
@@ -528,7 +534,8 @@ async function handleCallback(
 
 export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   const msg = update.message || update.edited_message;
-  if (msg?.from && !msg.from.is_bot && (msg.text || msg.caption)) {
+  // Bot personal: ignorar grupos para no mezclar datos ni notificaciones entre usuarios.
+  if (msg?.from && !msg.from.is_bot && msg.chat.type === "private" && (msg.text || msg.caption)) {
     const user = await ensureTelegramUser(msg.from.id, msg.chat.id, msg.from.username, msg.from.first_name);
     const text = (msg.text || msg.caption || "").trim();
     if (text.startsWith("/")) {
@@ -541,7 +548,7 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   }
 
   const cb = update.callback_query;
-  if (cb?.from) {
+  if (cb?.from && (!cb.message?.chat.type || cb.message.chat.type === "private")) {
     await ensureTelegramUser(cb.from.id, cb.message?.chat.id ?? cb.from.id, cb.from.username, cb.from.first_name);
     await handleCallback(
       cb.from.id,

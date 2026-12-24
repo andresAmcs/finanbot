@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isErrorResponse, requireApiUser } from "@/lib/api";
 import { getLinkedAccount } from "@/lib/link";
 import { issueLinkCode } from "@/lib/login-codes";
+import { consumeAuthAttempt } from "@/lib/rate-limit";
 import { findWebAccountByUserId } from "@/lib/web-auth";
 
 /** Genera un código para vincular el Telegram actual con la cuenta web autenticada por correo. */
@@ -9,6 +10,12 @@ export async function POST() {
   const auth = await requireApiUser();
   if (isErrorResponse(auth)) return auth;
   try {
+    if (!(await consumeAuthAttempt(`linkstart:${auth}`, 20))) {
+      return NextResponse.json(
+        { ok: false, error: "Demasiados códigos generados. Inténtalo de nuevo en unos minutos." },
+        { status: 429 },
+      );
+    }
     const account = await findWebAccountByUserId(auth);
     if (!account) {
       return NextResponse.json(

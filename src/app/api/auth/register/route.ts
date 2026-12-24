@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { setSessionCookie } from "@/lib/auth";
+import { clearAuthAttempts, clientKey, consumeAuthAttempt } from "@/lib/rate-limit";
 import { createWebAccount } from "@/lib/web-auth";
 
 const RegisterSchema = z.object({
@@ -10,6 +11,14 @@ const RegisterSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const key = `register:${clientKey(request)}`;
+  if (!(await consumeAuthAttempt(key, 10))) {
+    return NextResponse.json(
+      { ok: false, error: "Demasiados registros desde esta red. Inténtalo de nuevo en unos minutos." },
+      { status: 429 },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -26,6 +35,7 @@ export async function POST(request: Request) {
 
   try {
     const account = await createWebAccount(parsed.data.email, parsed.data.password, parsed.data.name);
+    await clearAuthAttempts(key);
     const res = NextResponse.json({ ok: true, ...account });
     setSessionCookie(res, account.userId);
     return res;

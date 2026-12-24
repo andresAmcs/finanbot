@@ -9,7 +9,7 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 - **Notificaciones**: confirmación al registrar, recordatorio diario de registrar gastos, resumen diario/semanal, alertas de presupuesto (80% y exceso), recordatorios de pagos recurrentes (con botón Sí/No) y aviso de pago de tarjeta de crédito.
 - **Parser híbrido**: reglas locales sin coste para la mayoría de frases + Gemini opcional (capa gratuita) para lenguaje libre.
 - **App web** con **registro normal (correo + contraseña)** y también acceso con **código de un solo uso** desde `/login` del bot (sin widget de Telegram): dashboard con gráficos, tabla de movimientos con filtros y CSV, presupuestos por categoría, cuentas y transferencias, reglas recurrentes y ajustes de notificaciones.
-- **Vinculación posterior con Telegram**: entra con correo/contraseña, genera un código en *Ajustes → Vincular Telegram* y envía `/vincular CODIGO` al bot; se fusionan cuentas, categorías, movimientos y recurrentes sin perder datos.
+- **Vinculación posterior con Telegram**: entra con correo/contraseña, genera un código en *Ajustes → Vincular Telegram* y envía `/vincular CODIGO` al bot; la fusión de cuentas, categorías, movimientos y recurrentes ocurre en una sola transacción de Postgres (sin estados parciales ni código gastado si falla). El bot solo atiende chats privados y los intentos de acceso/vinculación tienen límite persistente.
 - **Zona horaria** `America/Bogota` y formato COP en todos los mensajes.
 - Horarios y frecuencia de avisos **configurables desde `/ajustes` en el bot o en la app web**.
 
@@ -29,7 +29,7 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 ### 2. Crear el proyecto en Supabase
 
 1. Crea un proyecto gratuito en [supabase.com](https://supabase.com) (región cercana, p. ej. *South America (São Paulo)*).
-2. En **SQL Editor**, pega y ejecuta en orden [`001_init.sql`](supabase/migrations/001_init.sql), [`002_login_codes.sql`](supabase/migrations/002_login_codes.sql) (códigos de acceso) y [`003_web_accounts.sql`](supabase/migrations/003_web_accounts.sql) (cuentas de correo/contraseña y vinculación). Si ya ejecutaste las anteriores, basta con `003_web_accounts.sql` y el bloque final de `GRANT ALL ... TO service_role`.
+2. En **SQL Editor**, pega y ejecuta en orden [`001_init.sql`](supabase/migrations/001_init.sql), [`002_login_codes.sql`](supabase/migrations/002_login_codes.sql) (códigos de acceso), [`003_web_accounts.sql`](supabase/migrations/003_web_accounts.sql) (cuentas de correo/contraseña) y [`004_link_atomic.sql`](supabase/migrations/004_link_atomic.sql) (vinculación atómica y límite de intentos persistente). Si ya ejecutaste las anteriores, basta con `004_link_atomic.sql` y el bloque final de `GRANT ALL ... TO service_role`.
 3. Copia las dos credenciales:
    - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`: está en **Project Settings → General** (arriba, `https://<project-ref>.supabase.co`) o pulsando el botón **Connect** en la cabecera del proyecto.
    - **Secret key** → `SUPABASE_SERVICE_ROLE_KEY`: en **Project Settings → API Keys**, dentro de **Secret keys** (empieza por `sb_secret_...`; si ves una *legacy* `service_role` JWT, también sirve). Nunca la pongas en variables `NEXT_PUBLIC_` ni la compartas. La *Publishable key* **no** sirve para este proyecto.

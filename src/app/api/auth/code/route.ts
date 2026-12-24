@@ -1,24 +1,18 @@
 import { NextResponse } from "next/server";
 import { setSessionCookie } from "@/lib/auth";
 import { consumeLoginCode } from "@/lib/login-codes";
+import { clearAuthAttempts, clientKey, consumeAuthAttempt } from "@/lib/rate-limit";
 import { ensureUser } from "@/lib/repo";
 import { db } from "@/lib/supabase";
 
-// Pequeño límite en memoria contra fuerza bruta de códigos de 6 dígitos.
-const attempts = new Map<string, { count: number; resetAt: number }>();
+// Límite persistente contra fuerza bruta de códigos de 6 dígitos.
+const LIMIT_KEY_PREFIX = "code:";
 const MAX_ATTEMPTS = 10;
-const WINDOW_MS = 15 * 60 * 1000;
-
-function clientKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded?.split(",")[0]?.trim() || "local";
-}
+const WINDOW_SECONDS = 15 * 60;
 
 export async function POST(request: Request) {
-  const key = clientKey(request);
-  const now = Date.now();
-  const state = attempts.get(key);
-  if (state && state.resetAt > now && state.count >= MAX_ATTEMPTS) {
+  const key = `${LIMIT_KEY_PREFIX}${clientKey(request)}`;
+  if (!(await consumeAuthAttempt(key, MAX_ATTEMPTS, WINDOW_SECONDS))) {
     return NextResponse.json(
       { ok: false, error: "Demasiados intentos. Pide un código nuevo con /login e inténtalo en unos minutos." },
       { status: 429 },
@@ -41,17 +35,13 @@ export async function POST(request: Request) {
   }
 
   if (!claimed) {
-    attempts.set(key, {
-      count: (state && state.resetAt > now ? state.count : 0) + 1,
-      resetAt: state && state.resetAt > now ? state.resetAt : now + WINDOW_MS,
-    });
     return NextResponse.json(
       { ok: false, error: "Código incorrecto, expirado o ya usado. Envía /login al bot para obtener uno nuevo." },
       { status: 401 },
     );
   }
 
-  attempts.delete(key);
+  await clearAuthAttempts(key);
   const user = await ensureUser(claimed.userId, claimed.chatId);
 
   // Limpieza best-effort de códigos antiguos.
@@ -60,7 +50,7 @@ export async function POST(request: Request) {
       await db()
         .from("login_codes")
         .delete()
-        .lt("created_at", new Date(now - 24 * 60 * 60 * 1000).toISOString());
+        .lt("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
     } catch {
       // No bloquea el login si la limpieza falla.
     }
