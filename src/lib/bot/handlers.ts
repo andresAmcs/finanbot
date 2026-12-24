@@ -282,34 +282,42 @@ async function handleCommand(
     case "login":
       return sendLoginCode(user, chatId);
     case "vincular": {
-      const code = arg.replace(/\D/g, "");
-      if (!/^\d{6}$/.test(code)) {
-        await sendMessage(
-          chatId,
-          "Para unir este chat con tu cuenta web, abre <b>Ajustes → Vincular Telegram</b>, genera un código y envíame:\n<code>/vincular 123456</code>",
-        );
-        return;
-      }
-      const targetUserId = await consumeLinkCode(code);
-      if (!targetUserId) {
-        await sendMessage(
-          chatId,
-          "Ese código no es válido, ya se usó o expiró. Genera uno nuevo en <b>Ajustes → Vincular Telegram</b>.",
-        );
-        return;
-      }
       try {
+        const code = arg.replace(/\D/g, "");
+        if (!/^\d{6}$/.test(code)) {
+          await sendMessage(
+            chatId,
+            "Para unir este chat con tu cuenta web, entra con <b>correo y contraseña</b>, abre <b>Ajustes → Vincular Telegram</b>, genera un código y envíame:\n<code>/vincular 123456</code>",
+          );
+          return;
+        }
+        const targetUserId = await consumeLinkCode(code);
+        if (!targetUserId) {
+          await sendMessage(
+            chatId,
+            "Ese código no es válido, ya se usó o expiró. Genera uno nuevo en <b>Ajustes → Vincular Telegram</b>.",
+          );
+          return;
+        }
+        if (targetUserId === user.id) {
+          await sendMessage(
+            chatId,
+            "Ese código se generó desde una sesión de Telegram, no desde tu cuenta de correo. Cierra sesión en la web, entra con <b>correo y contraseña</b> y genera un código nuevo en <b>Ajustes → Vincular Telegram</b>.",
+          );
+          return;
+        }
         await linkTelegramAccount(targetUserId, user.id, chatId, user.username);
+        await sendMessage(
+          chatId,
+          "✅ ¡Telegram vinculado a tu cuenta web! Ya verás aquí los movimientos del portal y podrás usar <code>/login</code> para entrar.",
+          { reply_markup: { inline_keyboard: mainMenu() } },
+        );
       } catch (err) {
         console.error("[vincular]", err);
-        await sendMessage(chatId, `No pude vincular: ${errorMessage(err)}`);
-        return;
+        await sendMessage(chatId, `No pude vincular: ${errorMessage(err)}`).catch((sendErr) => {
+          console.error("[vincular] No se pudo avisar al usuario", sendErr);
+        });
       }
-      await sendMessage(
-        chatId,
-        "✅ ¡Telegram vinculado a tu cuenta web! Ya verás aquí los movimientos del portal y podrás usar <code>/login</code> para entrar.",
-        { reply_markup: { inline_keyboard: mainMenu() } },
-      );
       return;
     }
     case "probar": {

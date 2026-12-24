@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { handleUpdate } from "@/lib/bot/handlers";
 import { env } from "@/lib/env";
+import { sendMessage } from "@/lib/telegram";
 import type { TelegramUpdate } from "@/lib/telegram";
 
 export const maxDuration = 60;
@@ -29,8 +30,12 @@ export async function POST(request: Request) {
     await handleUpdate(update);
   } catch (err) {
     // Respondemos 200 para que Telegram no reenvíe el mismo update en bucle;
-    // el error queda registrado en los logs de Vercel.
+    // el error queda registrado en los logs de Vercel y avisamos al usuario.
     console.error("[telegram/webhook]", err);
+    const chatId = update.message?.chat.id ?? update.edited_message?.chat.id;
+    if (chatId) {
+      await sendMessage(chatId, "⚠️ Ocurrió un error procesando tu mensaje. Revisa los logs o inténtalo de nuevo.").catch(() => undefined);
+    }
   }
   return NextResponse.json({ ok: true });
 }

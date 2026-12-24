@@ -14,20 +14,47 @@ export default function AjustesPage() {
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [linkState, setLinkState] = useState<{ linked: boolean; telegramUserId: number | null; username: string | null } | null>(null);
+  const [linkState, setLinkState] = useState<{
+    isWebAccount: boolean;
+    linked: boolean;
+    telegramUserId: number | null;
+    username: string | null;
+    email?: string;
+  } | null>(null);
   const [linkCode, setLinkCode] = useState("");
 
-  async function checkLink() {
+  async function checkLink(): Promise<boolean> {
     try {
-      const res = await apiFetch<{ linked: boolean; telegramUserId: number | null; username: string | null }>("/api/auth/link/status", "GET");
+      const res = await apiFetch<{
+        isWebAccount: boolean;
+        linked: boolean;
+        telegramUserId: number | null;
+        username: string | null;
+        email?: string;
+      }>("/api/auth/link/status", "GET");
       setLinkState(res);
-      if (res.linked) setLinkCode("");
+      if (res.linked) {
+        if (linkCode) {
+          setNotice("✅ Telegram vinculado correctamente a tu cuenta web.");
+          setLinkCode("");
+          void refresh();
+        }
+        return true;
+      }
     } catch {
-      // Se reintenta cuando el usuario pulse comprobar.
+      // Se reintenta al comprobar o en el siguiente sondeo.
     }
+    return false;
   }
 
   useEffect(() => { void checkLink(); }, []);
+
+  // Mientras haya un código pendiente, comprueba automáticamente si el bot confirmó la vinculación.
+  useEffect(() => {
+    if (!linkCode) return;
+    const timer = setInterval(() => { void checkLink(); }, 4000);
+    return () => clearInterval(timer);
+  }, [linkCode]);
 
   async function startLink() {
     setBusy(true);
@@ -172,12 +199,22 @@ export default function AjustesPage() {
               <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
                 ✅ Vinculado {linkState.username ? `@${linkState.username}` : `(ID ${linkState.telegramUserId})`}
               </span>
+            ) : linkState && !linkState.isWebAccount ? (
+              <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                Sesión de Telegram · inicia sesión con correo para vincular
+              </span>
             ) : (
               <button onClick={startLink} disabled={busy} className="btn btn-primary">
                 {linkCode ? "Generar otro código" : "Generar código"}
               </button>
             )}
           </div>
+
+          {linkState && !linkState.isWebAccount && !linkState.linked && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              Estás entrando con un código de Telegram, no con tu cuenta de correo. Cierra sesión en el menú lateral y vuelve a entrar con <b>Entrar</b> (correo y contraseña) para poder vincular tu Telegram.
+            </p>
+          )}
 
           {linkCode && !linkState?.linked && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm space-y-2">

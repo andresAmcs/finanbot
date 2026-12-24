@@ -2,12 +2,20 @@ import { NextResponse } from "next/server";
 import { isErrorResponse, requireApiUser } from "@/lib/api";
 import { getLinkedAccount } from "@/lib/link";
 import { issueLinkCode } from "@/lib/login-codes";
+import { findWebAccountByUserId } from "@/lib/web-auth";
 
-/** Genera un código para vincular el Telegram actual con la cuenta web autenticada. */
+/** Genera un código para vincular el Telegram actual con la cuenta web autenticada por correo. */
 export async function POST() {
   const auth = await requireApiUser();
   if (isErrorResponse(auth)) return auth;
   try {
+    const account = await findWebAccountByUserId(auth);
+    if (!account) {
+      return NextResponse.json(
+        { ok: false, error: "Inicia sesión con tu correo y contraseña para vincular Telegram a tu cuenta web." },
+        { status: 400 },
+      );
+    }
     const linked = await getLinkedAccount(auth);
     if (linked.linked) {
       return NextResponse.json(
