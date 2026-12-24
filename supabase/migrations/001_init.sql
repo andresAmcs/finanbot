@@ -146,3 +146,8 @@ alter table public.categories enable row level security;
 alter table public.transactions enable row level security;
 alter table public.recurring_rules enable row level security;
 alter table public.notifications_log enable row level security;
+
+-- El servidor accede con service_role (RLS bloquea anon/authenticated).
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant all on all functions in schema public to service_role;

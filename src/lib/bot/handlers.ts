@@ -1,6 +1,8 @@
 import { mergeSettings } from "../defaults";
+import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { advanceDue, adjustTime, runJobs } from "../jobs/run";
+import { issueLoginCode } from "../login-codes";
 import { parseNaturalLanguage } from "../parser";
 import {
   createTransaction,
@@ -162,8 +164,25 @@ async function showRecurring(user: UserRow, chatId: number, onlyPending = false)
   });
 }
 
+async function sendLoginCode(user: UserRow, chatId: number): Promise<void> {
+  const code = await issueLoginCode(user.id, chatId);
+  const loginUrl = env.appUrl() ? `${env.appUrl()}/login` : "la app web";
+  await sendMessage(
+    chatId,
+    [
+      bold("🔐 Código para entrar a la web"),
+      `Tu código es: <code>${code}</code>`,
+      `Ábrelo en ${loginUrl} y escríbelo para iniciar sesión.`,
+      "Válido por 10 minutos y de un solo uso. Si pides otro, el anterior deja de servir.",
+    ].join("\n"),
+    { reply_markup: { inline_keyboard: mainMenu() } },
+  );
+}
+
 async function handleSection(user: UserRow, chatId: number, section: string): Promise<void> {
   switch (section) {
+    case "login":
+      return sendLoginCode(user, chatId);
     case "resumen":
       return showSummary(user, chatId, todayInBogota());
     case "cuentas":
@@ -192,7 +211,7 @@ async function handleSection(user: UserRow, chatId: number, section: string): Pr
           "",
           bold("Comandos"),
           "/resumen · /cuentas · /presupuestos · /recurrentes",
-          "/pendientes · /ajustes · /deshacer · /probar",
+          "/pendientes · /ajustes · /deshacer · /probar · /login",
           "",
           "Después de registrar puedes cambiar la categoría, la cuenta o deshacer con los botones.",
         ].join("\n"),
@@ -250,6 +269,8 @@ async function handleCommand(
       await sendMessage(chatId, `↩️ Deshice <b>${(data as TransactionRow).description}</b> (${formatCOP((data as TransactionRow).amount)}).`);
       return;
     }
+    case "login":
+      return sendLoginCode(user, chatId);
     case "probar": {
       const results = await runJobs();
       const actions = results.flatMap((r) => r.actions);

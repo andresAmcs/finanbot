@@ -57,3 +57,8 @@ export function verifyTelegramLogin(data: Record<string, string>): boolean {
   const b = Buffer.from(hash, "hex");
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+/** Hash del código de un solo uso enviado por el bot (/login). */
+export function hashLoginCode(code: string): string {
+  return createHmac("sha256", env.appSecret()).update(`login-code:${code}`).digest("hex");
+}

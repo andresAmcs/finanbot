@@ -14,6 +14,7 @@ export function mainMenu(): InlineButton[][] {
       { text: "⚙️ Ajustes", callback_data: "menu:ajustes" },
       { text: "❓ Ayuda", callback_data: "menu:ayuda" },
     ],
+    [{ text: "🔐 Código para entrar a la web", callback_data: "menu:login" }],
   ];
 }
 

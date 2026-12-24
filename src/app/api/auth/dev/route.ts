@@ -4,10 +4,10 @@ import { env } from "@/lib/env";
 import { ensureUser } from "@/lib/repo";
 import { db } from "@/lib/supabase";
 
-/** Acceso temporal en desarrollo local (requiere DEV_LOGIN_CODE). */
+/** Acceso de respaldo por código (requiere DEV_LOGIN_CODE). */
 export async function POST(request: Request) {
-  const code = process.env.NODE_ENV === "production" ? "" : env.devLoginCode();
-  if (!code) return NextResponse.json({ ok: false, error: "Modo dev desactivado" }, { status: 403 });
+  const code = env.devLoginCode();
+  if (!code) return NextResponse.json({ ok: false, error: "Acceso por código desactivado" }, { status: 403 });
   const body = (await request.json().catch(() => ({}))) as { code?: string };
   if (body.code !== code) return NextResponse.json({ ok: false, error: "Código incorrecto" }, { status: 401 });
 
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   res.cookies.set(SESSION_COOKIE, createSessionToken(userId), {
     httpOnly: true,
     sameSite: "lax",
-    secure: false,
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   });

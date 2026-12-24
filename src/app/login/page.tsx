@@ -1,57 +1,36 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-
-declare global {
-  interface Window {
-    onTelegramAuth?: (user: Record<string, string | number>) => void;
-  }
-}
+import { useState } from "react";
 
 const BOT_USERNAME = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "";
 
 export default function LoginPage() {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [code, setCode] = useState("");
   const [devCode, setDevCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!BOT_USERNAME) return;
-    window.onTelegramAuth = async (user) => {
-      setBusy(true);
-      setError("");
-      try {
-        const payload: Record<string, string> = {};
-        for (const [k, v] of Object.entries(user)) payload[k] = String(v);
-        const res = await fetch("/api/auth/telegram", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const json = await res.json();
-        if (!res.ok || !json.ok) throw new Error(json.error || "No se pudo iniciar sesión");
-        router.push("/");
-        router.refresh();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Error de autenticación");
-        setBusy(false);
-      }
-    };
-
-    const script = document.createElement("script");
-    script.async = true;
-    script.src = "https://telegram.org/js/telegram-widget.js?22";
-    script.setAttribute("data-telegram-login", BOT_USERNAME);
-    script.setAttribute("data-size", "large");
-    script.setAttribute("data-onauth", "onTelegramAuth(user)");
-    script.setAttribute("data-request-access", "write");
-    document.getElementById("tg-login")?.appendChild(script);
-    return () => {
-      delete window.onTelegramAuth;
-    };
-  }, [router]);
+  async function loginWithCode(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/auth/code", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Código incorrecto");
+      router.push("/");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error de autenticación");
+      setBusy(false);
+    }
+  }
 
   async function devLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -82,30 +61,71 @@ export default function LoginPage() {
           Registra gastos desde Telegram y consulta tus finanzas aquí.
         </p>
 
-        {BOT_USERNAME ? (
-          <div id="tg-login" className="flex justify-center" />
-        ) : (
-          <div className="text-left text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-5">
-            Configura <code>NEXT_PUBLIC_TELEGRAM_BOT_USERNAME</code> en <code>.env.local</code> y registra el dominio
-            con <code>/setdomain</code> en @BotFather para habilitar el acceso con Telegram.
-          </div>
-        )}
+        <div className="text-left text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-4 mb-5 space-y-2">
+          <p className="font-semibold">Cómo entrar</p>
+          <ol className="list-decimal list-inside space-y-1">
+            <li>
+              Envía <code className="font-semibold">/login</code> a{" "}
+              {BOT_USERNAME ? (
+                <a
+                  className="text-indigo-600 underline"
+                  href={`https://t.me/${BOT_USERNAME}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  @{BOT_USERNAME}
+                </a>
+              ) : (
+                "tu bot de Telegram"
+              )}{" "}
+              (o pulsa <b>🔐 Código para entrar a la web</b> en el menú).
+            </li>
+            <li>Copia el código de 6 dígitos que te responde el bot.</li>
+            <li>Escríbelo abajo para iniciar sesión.</li>
+          </ol>
+          <p className="text-xs text-slate-500">El código dura 10 minutos y solo sirve una vez.</p>
+        </div>
 
-        <form onSubmit={devLogin} className="mt-6 border-t border-slate-100 pt-5 text-left">
-          <label className="label">Acceso local de pruebas (DEV_LOGIN_CODE)</label>
+        <form onSubmit={loginWithCode} className="text-left">
+          <label className="label" htmlFor="login-code">Código de Telegram</label>
           <div className="flex gap-2">
             <input
-              className="input"
-              type="password"
-              placeholder="Código de desarrollo"
-              value={devCode}
-              onChange={(e) => setDevCode(e.target.value)}
+              id="login-code"
+              className="input tracking-widest text-center text-lg"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="000000"
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              required
             />
-            <button className="btn btn-ghost whitespace-nowrap" disabled={busy || !devCode}>
+            <button className="btn whitespace-nowrap" disabled={busy || code.length !== 6}>
               Entrar
             </button>
           </div>
         </form>
+
+        <details className="mt-6 border-t border-slate-100 pt-4 text-left">
+          <summary className="cursor-pointer text-xs text-slate-500">
+            ¿Tienes un código de acceso de respaldo (DEV_LOGIN_CODE)?
+          </summary>
+          <form onSubmit={devLogin} className="mt-3">
+            <label className="label">Código de respaldo</label>
+            <div className="flex gap-2">
+              <input
+                className="input"
+                type="password"
+                placeholder="Código de acceso"
+                value={devCode}
+                onChange={(e) => setDevCode(e.target.value)}
+              />
+              <button className="btn btn-ghost whitespace-nowrap" disabled={busy || !devCode}>
+                Entrar
+              </button>
+            </div>
+          </form>
+        </details>
 
         {error && <p className="mt-4 text-sm text-rose-600">{error}</p>}
       </div>
