@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from "./defaults";
 import { db } from "./supabase";
 import type { AccountRow, CategoryRow, RecurringRuleRow, TransactionRow } from "./types";
 
@@ -170,7 +171,35 @@ export async function linkTelegramAccount(
   dbError("borrar recurrentes sobrantes", await db().from("recurring_rules").delete().eq("user_id", tgUserId));
   dbError("borrar cuentas de Telegram", await db().from("accounts").delete().eq("user_id", tgUserId));
   dbError("borrar categorías de Telegram", await db().from("categories").delete().eq("user_id", tgUserId));
-  dbError("borrar usuario de Telegram", await db().from("users").delete().eq("id", tgUserId));
+
+  // Conservamos una fila inactiva del usuario de Telegram: web_accounts.telegram_user_id
+  // tiene una FK a users(id), así que borrarla haría fallar la vinculación.
+  // Con chat_id negativo no recibe notificaciones duplicadas (runJobs lo omite).
+  const tgRow = dbError(
+    "comprobar usuario temporal de Telegram",
+    await db().from("users").select("id").eq("id", tgUserId).maybeSingle(),
+  );
+  if (tgRow) {
+    dbError(
+      "desactivar usuario temporal de Telegram",
+      await db()
+        .from("users")
+        .update({ chat_id: -tgUserId, updated_at: new Date().toISOString() })
+        .eq("id", tgUserId)
+        .select("id"),
+    );
+  } else {
+    dbError(
+      "recrear referencia de Telegram",
+      await db().from("users").insert({
+        id: tgUserId,
+        chat_id: -tgUserId,
+        username: telegramUsername || null,
+        first_name: "Telegram",
+        settings: DEFAULT_SETTINGS,
+      }),
+    );
+  }
 
   dbError(
     "guardar vinculación",
