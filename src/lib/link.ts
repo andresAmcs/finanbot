@@ -1,6 +1,44 @@
 import { db } from "./supabase";
 import type { AccountRow, CategoryRow, RecurringRuleRow, TransactionRow } from "./types";
 
+function dbError<T>(label: string, result: { data: T | null; error: { message: string } | null }): T {
+  if (result.error) throw new Error(`${label}: ${result.error.message}`);
+  return result.data as T;
+}
+
+async function recomputeBalancesInApp(userId: number): Promise<void> {
+  const tx = dbError(
+    "leer movimientos para recalcular saldos",
+    await db().from("transactions").select("*").eq("user_id", userId),
+  ) as TransactionRow[];
+  const accounts = dbError(
+    "leer cuentas para recalcular saldos",
+    await db().from("accounts").select("*").eq("user_id", userId),
+  ) as AccountRow[];
+
+  const balances = new Map<string, number>();
+  for (const acc of accounts) balances.set(acc.id, 0);
+  for (const t of tx) {
+    const amount = Number(t.amount);
+    if (t.type === "income") {
+      balances.set(t.account_id, (balances.get(t.account_id) || 0) + amount);
+    } else if (t.type === "expense") {
+      balances.set(t.account_id, (balances.get(t.account_id) || 0) - amount);
+    } else if (t.type === "transfer") {
+      balances.set(t.account_id, (balances.get(t.account_id) || 0) - amount);
+      if (t.to_account_id) {
+        balances.set(t.to_account_id, (balances.get(t.to_account_id) || 0) + amount);
+      }
+    }
+  }
+  for (const [id, balance] of balances) {
+    dbError(
+      "actualizar saldo",
+      await db().from("accounts").update({ balance }).eq("id", id).select("id"),
+    );
+  }
+}
+
 /** Vincula un chat de Telegram a una cuenta web, fusionando sus cuentas, categorías y movimientos. */
 export async function linkTelegramAccount(
   webUserId: number,
@@ -10,24 +48,21 @@ export async function linkTelegramAccount(
 ): Promise<void> {
   if (webUserId === tgUserId) throw new Error("No puedes vincular la misma cuenta");
 
-  const { data: webAcc, error: accError } = await db()
-    .from("web_accounts")
-    .select("*")
-    .eq("user_id", webUserId)
-    .maybeSingle();
-  if (accError) throw accError;
+  const webAcc = dbError(
+    "leer cuenta web",
+    await db().from("web_accounts").select("*").eq("user_id", webUserId).maybeSingle(),
+  ) as { telegram_user_id: number | null } | null;
   if (!webAcc) throw new Error("Cuenta web no encontrada");
   if (webAcc.telegram_user_id === tgUserId) {
-    await db().from("users").update({ chat_id: chatId }).eq("id", webUserId);
+    dbError("actualizar chat", await db().from("users").update({ chat_id: chatId }).eq("id", webUserId));
     return;
   }
   if (webAcc.telegram_user_id !== null) throw new Error("Esta cuenta web ya tiene un Telegram vinculado");
 
-  const { data: owner } = await db()
-    .from("web_accounts")
-    .select("user_id")
-    .eq("telegram_user_id", tgUserId)
-    .maybeSingle();
+  const owner = dbError(
+    "comprobar vinculación previa",
+    await db().from("web_accounts").select("user_id").eq("telegram_user_id", tgUserId).maybeSingle(),
+  );
   if (owner) throw new Error("Ese Telegram ya está vinculado a otra cuenta web");
 
   const [webAccountsRes, tgAccountsRes, webCatsRes, tgCatsRes, tgTxRes, tgRulesRes] = await Promise.all([
@@ -38,9 +73,12 @@ export async function linkTelegramAccount(
     db().from("transactions").select("*").eq("user_id", tgUserId),
     db().from("recurring_rules").select("*").eq("user_id", tgUserId),
   ]);
-  for (const r of [webAccountsRes, tgAccountsRes, webCatsRes, tgCatsRes, tgTxRes, tgRulesRes]) {
-    if (r.error) throw r.error;
-  }
+  dbError("leer cuentas", webAccountsRes);
+  dbError("leer cuentas de Telegram", tgAccountsRes);
+  dbError("leer categorías", webCatsRes);
+  dbError("leer categorías de Telegram", tgCatsRes);
+  dbError("leer movimientos de Telegram", tgTxRes);
+  dbError("leer recurrentes de Telegram", tgRulesRes);
 
   const webAccounts = (webAccountsRes.data || []) as AccountRow[];
   const tgAccounts = (tgAccountsRes.data || []) as AccountRow[];
@@ -56,8 +94,10 @@ export async function linkTelegramAccount(
     if (existing) {
       accountMap.set(acc.id, existing.id);
     } else {
-      const { error } = await db().from("accounts").update({ user_id: webUserId }).eq("id", acc.id);
-      if (error) throw error;
+      dbError(
+        `mover cuenta ${acc.name}`,
+        await db().from("accounts").update({ user_id: webUserId }).eq("id", acc.id).select("id"),
+      );
       accountMap.set(acc.id, acc.id);
     }
   }
@@ -69,8 +109,10 @@ export async function linkTelegramAccount(
     if (existing) {
       categoryMap.set(cat.id, existing.id);
     } else {
-      const { error } = await db().from("categories").update({ user_id: webUserId }).eq("id", cat.id);
-      if (error) throw error;
+      dbError(
+        `mover categoría ${cat.name}`,
+        await db().from("categories").update({ user_id: webUserId }).eq("id", cat.id).select("id"),
+      );
       categoryMap.set(cat.id, cat.id);
     }
   }
@@ -79,52 +121,69 @@ export async function linkTelegramAccount(
   const mappedCategory = (id: string | null) => (id ? categoryMap.get(id) || id : null);
 
   for (const tx of tgTx) {
-    const { error } = await db()
-      .from("transactions")
-      .update({
-        user_id: webUserId,
-        account_id: mappedAccount(tx.account_id),
-        to_account_id: tx.to_account_id ? mappedAccount(tx.to_account_id) : null,
-        category_id: mappedCategory(tx.category_id),
-      })
-      .eq("id", tx.id);
-    if (error) throw error;
+    dbError(
+      `mover movimiento ${tx.description}`,
+      await db()
+        .from("transactions")
+        .update({
+          user_id: webUserId,
+          account_id: mappedAccount(tx.account_id),
+          to_account_id: tx.to_account_id ? mappedAccount(tx.to_account_id) : null,
+          category_id: mappedCategory(tx.category_id),
+        })
+        .eq("id", tx.id)
+        .select("id"),
+    );
   }
 
   for (const rule of tgRules) {
-    const { error } = await db()
-      .from("recurring_rules")
-      .update({
-        user_id: webUserId,
-        account_id: mappedAccount(rule.account_id),
-        category_id: mappedCategory(rule.category_id),
-      })
-      .eq("id", rule.id);
-    if (error) throw error;
+    dbError(
+      `mover regla recurrente ${rule.name}`,
+      await db()
+        .from("recurring_rules")
+        .update({
+          user_id: webUserId,
+          account_id: mappedAccount(rule.account_id),
+          category_id: mappedCategory(rule.category_id),
+        })
+        .eq("id", rule.id)
+        .select("id"),
+    );
   }
 
-  const { error: userUpdateError } = await db()
-    .from("users")
-    .update({ chat_id: chatId, updated_at: new Date().toISOString() })
-    .eq("id", webUserId);
-  if (userUpdateError) throw userUpdateError;
+  dbError(
+    "actualizar chat de la cuenta web",
+    await db()
+      .from("users")
+      .update({ chat_id: chatId, updated_at: new Date().toISOString() })
+      .eq("id", webUserId)
+      .select("id"),
+  );
 
-  // Recalcula saldos con los movimientos combinados antes de borrar el usuario de Telegram.
-  const { error: recomputeError } = await db().rpc("recompute_balances", { p_user_id: webUserId });
-  if (recomputeError) throw recomputeError;
+  // Recalcula saldos con los movimientos combinados (sin depender de la función RPC).
+  await recomputeBalancesInApp(webUserId);
 
-  const { error: deleteError } = await db().from("users").delete().eq("id", tgUserId);
-  if (deleteError) throw deleteError;
+  // Borra los restos del usuario de Telegram en orden seguro (evita FK on delete restrict).
+  dbError("limpiar avisos de Telegram", await db().from("notifications_log").delete().eq("user_id", tgUserId));
+  dbError("limpiar códigos de Telegram", await db().from("login_codes").delete().eq("user_id", tgUserId));
+  dbError("borrar movimientos sobrantes", await db().from("transactions").delete().eq("user_id", tgUserId));
+  dbError("borrar recurrentes sobrantes", await db().from("recurring_rules").delete().eq("user_id", tgUserId));
+  dbError("borrar cuentas de Telegram", await db().from("accounts").delete().eq("user_id", tgUserId));
+  dbError("borrar categorías de Telegram", await db().from("categories").delete().eq("user_id", tgUserId));
+  dbError("borrar usuario de Telegram", await db().from("users").delete().eq("id", tgUserId));
 
-  const { error: linkError } = await db()
-    .from("web_accounts")
-    .update({
-      telegram_user_id: tgUserId,
-      telegram_username: telegramUsername || null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("user_id", webUserId);
-  if (linkError) throw linkError;
+  dbError(
+    "guardar vinculación",
+    await db()
+      .from("web_accounts")
+      .update({
+        telegram_user_id: tgUserId,
+        telegram_username: telegramUsername || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", webUserId)
+      .select("user_id"),
+  );
 }
 
 /** Devuelve el usuario efectivo de un ID de Telegram (cuenta vinculada o usuario de Telegram). */

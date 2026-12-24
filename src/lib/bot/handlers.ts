@@ -30,6 +30,14 @@ function prettyDate(dateStr: string): string {
   return `${Number(d)} ${MONTHS_ES[Number(m) - 1]}`;
 }
 
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === "object" && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return "error inesperado";
+}
+
 function settingsText(user: UserRow): string {
   const s = mergeSettings(user.settings);
   const days = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
@@ -293,7 +301,8 @@ async function handleCommand(
       try {
         await linkTelegramAccount(targetUserId, user.id, chatId, user.username);
       } catch (err) {
-        await sendMessage(chatId, `No pude vincular: ${err instanceof Error ? err.message : "error inesperado"}`);
+        console.error("[vincular]", err);
+        await sendMessage(chatId, `No pude vincular: ${errorMessage(err)}`);
         return;
       }
       await sendMessage(
