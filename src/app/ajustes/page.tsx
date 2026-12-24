@@ -182,7 +182,7 @@ export default function AjustesPage() {
         <div className="card p-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-sm">Probar notificaciones ahora</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Ejecuta la misma rutina que Vercel Cron cada hora.</p>
+            <p className="text-xs text-slate-500 mt-0.5">Ejecuta ahora tus avisos pendientes (solo tu cuenta).</p>
           </div>
           <button onClick={triggerJobs} disabled={busy} className="btn btn-ghost">▶ Ejecutar tareas</button>
         </div>

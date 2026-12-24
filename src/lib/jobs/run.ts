@@ -223,13 +223,16 @@ async function updateRuleAfterPosting(rule: RecurringRuleRow, nextDue: string, p
 }
 
 /** Ejecuta todas las tareas programadas para todos los usuarios (llamado por /api/cron/run). */
-export async function runJobs(now: Date = new Date()): Promise<JobResult[]> {
+export async function runJobs(now: Date = new Date(), onlyUserIds?: number[]): Promise<JobResult[]> {
   if (!env.isConfigured()) return [];
   const { db } = await import("../supabase");
   const { data: users, error } = await db().from("users").select("*");
   if (error) throw error;
+  const rows = ((users || []) as UserRow[]).filter(
+    (row) => !onlyUserIds || onlyUserIds.includes(Number(row.id)),
+  );
   const results: JobResult[] = [];
-  for (const row of (users || []) as UserRow[]) {
+  for (const row of rows) {
     try {
       results.push(await processUser({ ...row, settings: mergeSettings(row.settings) }, now));
     } catch (err) {

@@ -1,4 +1,4 @@
-import { createHmac, createHash, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import { env } from "./env";
@@ -49,24 +49,6 @@ export function setSessionCookie(res: NextResponse, userId: number): void {
 export async function getAuthenticatedUserId(): Promise<number | null> {
   const store = await cookies();
   return verifySessionToken(store.get(SESSION_COOKIE)?.value);
-}
-
-/** Valida los datos del widget "Iniciar sesión con Telegram" (HMAC-SHA256 oficial). */
-export function verifyTelegramLogin(data: Record<string, string>): boolean {
-  const { hash, ...rest } = data;
-  if (!hash || !rest.auth_date) return false;
-  const authDate = Number(rest.auth_date);
-  if (!Number.isFinite(authDate) || Math.abs(Date.now() / 1000 - authDate) > 86400) return false;
-
-  const checkString = Object.keys(rest)
-    .sort()
-    .map((key) => `${key}=${rest[key]}`)
-    .join("\n");
-  const secretKey = createHash("sha256").update(env.botToken()).digest();
-  const expected = createHmac("sha256", secretKey).update(checkString).digest("hex");
-  const a = Buffer.from(expected, "hex");
-  const b = Buffer.from(hash, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** Hash del código de un solo uso enviado por el bot (/login). */

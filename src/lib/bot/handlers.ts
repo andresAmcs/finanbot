@@ -466,38 +466,62 @@ async function handleCallback(
     }
   }
 
-  // Confirmación de recurrentes
+  // Confirmación de recurrentes: reclamamos la regla de forma atómica para que
+  // un doble tap simultáneo no registre el mismo movimiento dos veces.
   if (parts[0] === "rec" && (parts[1] === "yes" || parts[1] === "no")) {
     const ruleId = expandId(parts[2] || "");
     const due = parts[3] || "";
     if (!ruleId) return answerCallbackQuery(callbackQueryId, "Enlace inválido");
     const { db } = await import("../supabase");
-    const { data: ruleRaw } = await db().from("recurring_rules").select("*").eq("id", ruleId).eq("user_id", userId).maybeSingle();
-    if (!ruleRaw) return answerCallbackQuery(callbackQueryId, "La regla ya no existe");
+    const { data: ruleRaw } = await db().from("recurring_rules")
+      .select("*")
+      .eq("id", ruleId)
+      .eq("user_id", userId)
+      .eq("pending_confirmation", true)
+      .maybeSingle();
+    if (!ruleRaw) return answerCallbackQuery(callbackQueryId, "Ya fue procesada");
     const rule = ruleRaw as import("../types").RecurringRuleRow;
-    if (!rule.pending_confirmation) return answerCallbackQuery(callbackQueryId, "Ya fue procesada");
 
     const nextDue = advanceDue(rule.next_due, rule.frequency, rule.day_of_month);
+    // Solo una de dos pulsaciones simultáneas logra cambiar pending_confirmation a false.
+    const { data: claimed } = await db().from("recurring_rules")
+      .update({
+        pending_confirmation: false,
+        next_due: nextDue,
+        ...(parts[1] === "yes" ? { last_posted_on: due } : {}),
+      })
+      .eq("id", rule.id)
+      .eq("pending_confirmation", true)
+      .select("id")
+      .maybeSingle();
+    if (!claimed) return answerCallbackQuery(callbackQueryId, "Ya fue procesada");
+
     if (parts[1] === "yes") {
-      await createTransaction(userId, {
-        accountId: rule.account_id,
-        categoryId: rule.category_id,
-        type: rule.type,
-        amount: toNumber(rule.amount),
-        description: rule.name,
-        occurredOn: rule.next_due,
-        source: "recurring",
-        recurringId: rule.id,
-      });
-      await db().from("recurring_rules")
-        .update({ next_due: nextDue, last_posted_on: due, pending_confirmation: false })
-        .eq("id", rule.id);
+      try {
+        await createTransaction(userId, {
+          accountId: rule.account_id,
+          categoryId: rule.category_id,
+          type: rule.type,
+          amount: toNumber(rule.amount),
+          description: rule.name,
+          occurredOn: rule.next_due,
+          source: "recurring",
+          recurringId: rule.id,
+        });
+      } catch (err) {
+        // Si el registro falla, devolvemos la regla a pendiente para poder reintentar.
+        await db().from("recurring_rules")
+          .update({
+            pending_confirmation: true,
+            next_due: rule.next_due,
+            last_posted_on: rule.last_posted_on,
+          })
+          .eq("id", rule.id);
+        throw err;
+      }
       await answerCallbackQuery(callbackQueryId, "Registrado");
       await editMessageText(chatId, messageId, `✅ ${bold(rule.name)} registrado por ${formatCOP(rule.amount)}\nPróxima fecha: ${formatDateHuman(nextDue)}`);
     } else {
-      await db().from("recurring_rules")
-        .update({ next_due: nextDue, pending_confirmation: false })
-        .eq("id", rule.id);
       await answerCallbackQuery(callbackQueryId, "Omitido");
       await editMessageText(chatId, messageId, `⏭️ ${bold(rule.name)} omitido\nPróxima fecha: ${formatDateHuman(nextDue)}`);
     }
