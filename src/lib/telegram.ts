@@ -115,3 +115,19 @@ export async function editMessageText(
 export async function registerWebhook(url: string, secret: string): Promise<void> {
   await telegramApi("setWebhook", { url, secret_token: secret, drop_pending_updates: false });
 }
+
+/** Menú nativo de comandos del bot (botón ☰ de Telegram). */
+export const BOT_COMMANDS = [
+  { command: "resumen", description: "Resumen del mes" },
+  { command: "cuentas", description: "Saldos por cuenta" },
+  { command: "presupuestos", description: "Presupuestos del mes" },
+  { command: "recurrentes", description: "Pagos e ingresos fijos" },
+  { command: "ajustes", description: "Horarios y notificaciones" },
+  { command: "login", description: "Código para entrar a la web" },
+  { command: "ayuda", description: "Ejemplos y comandos" },
+] as const;
+
+export async function registerCommands(): Promise<void> {
+  await telegramApi("setMyCommands", { commands: BOT_COMMANDS });
+  await telegramApi("setChatMenuButton", { menu_button: { type: "commands" } });
+}

@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
-import { registerWebhook, telegramApi } from "@/lib/telegram";
+import { registerCommands, registerWebhook, telegramApi } from "@/lib/telegram";
 
 /** Llamar una vez tras el despliegue: POST con header x-setup-secret = APP_SECRET */
 export async function POST(request: Request) {
@@ -16,6 +16,13 @@ export async function POST(request: Request) {
   if (!appUrl) return NextResponse.json({ ok: false, error: "Falta NEXT_PUBLIC_APP_URL" }, { status: 400 });
   const webhookUrl = `${appUrl}/api/telegram/webhook`;
   await registerWebhook(webhookUrl, env.webhookSecret());
+  let commandsRegistered = true;
+  try {
+    await registerCommands();
+  } catch (err) {
+    commandsRegistered = false;
+    console.error("[telegram] No se pudo registrar el menú de comandos:", err);
+  }
   const info = await telegramApi("getWebhookInfo", {});
-  return NextResponse.json({ ok: true, url: webhookUrl, info });
+  return NextResponse.json({ ok: true, url: webhookUrl, commandsRegistered, info });
 }

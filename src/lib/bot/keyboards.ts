@@ -14,7 +14,6 @@ export function mainMenu(): InlineButton[][] {
       { text: "⚙️ Ajustes", callback_data: "menu:ajustes" },
       { text: "❓ Ayuda", callback_data: "menu:ayuda" },
     ],
-    [{ text: "🔐 Código para entrar a la web", callback_data: "menu:login" }],
   ];
 }
 
@@ -36,14 +35,18 @@ export function settingsKeyboard(llmEnabled: boolean, notificationsEnabled: bool
     ],
     [
       { text: "📊 Resumen diario/semanal", callback_data: "set:sum:freq" },
-      { text: "🕒 Hora resumen ±30m", callback_data: "set:sum:+30" },
+      { text: "📅 Día del resumen", callback_data: "set:sum:day" },
     ],
     [
-      { text: "📅 Día del resumen", callback_data: "set:sum:day" },
-      { text: notificationsEnabled ? "🔕 Pausar avisos" : "🔔 Activar avisos", callback_data: "set:all:toggle" },
+      { text: "🕒 Resumen −30m", callback_data: "set:sum:-30" },
+      { text: "🕒 Resumen +30m", callback_data: "set:sum:+30" },
     ],
     [
       { text: llmEnabled ? "🤖 IA: ON" : "🤖 IA: OFF", callback_data: "set:llm:toggle" },
+      { text: notificationsEnabled ? "🔕 Pausar avisos" : "🔔 Activar avisos", callback_data: "set:all:toggle" },
+    ],
+    [
+      { text: "🔐 Código web", callback_data: "menu:login" },
       { text: "✅ Listo", callback_data: "set:done" },
     ],
   ];

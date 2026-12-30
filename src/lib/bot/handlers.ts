@@ -20,7 +20,7 @@ import {
   updateUserSettings,
 } from "../repo";
 import { expandId, shortId } from "../shortid";
-import { answerCallbackQuery, bold, editMessageText, sendMessage, type TelegramUpdate } from "../telegram";
+import { answerCallbackQuery, bold, editMessageText, sendMessage, type InlineButton, type TelegramUpdate } from "../telegram";
 import type { AccountRow, CategoryRow, TransactionRow, UserRow, UserSettings } from "../types";
 import { mainMenu, settingsKeyboard, txActions } from "./keyboards";
 
@@ -37,6 +37,29 @@ function errorMessage(err: unknown): string {
     return String((err as { message: unknown }).message);
   }
   return "error inesperado";
+}
+
+/**
+ * Respuesta de una sección del menú: si viene de un botón, edita ese mismo mensaje
+ * (chat más limpio); si viene de un comando, envía uno nuevo. Si Telegram rechaza la
+ * edición (mensaje muy viejo, por ejemplo), cae a un mensaje nuevo.
+ */
+async function replyTo(
+  chatId: number,
+  text: string,
+  keyboard: InlineButton[][],
+  messageId?: number,
+): Promise<void> {
+  if (messageId) {
+    try {
+      await editMessageText(chatId, messageId, text, { reply_markup: { inline_keyboard: keyboard } });
+      return;
+    } catch (err) {
+      if (/message is not modified/i.test(errorMessage(err))) return;
+      console.warn("[menu] No se pudo editar el mensaje; se envía uno nuevo:", errorMessage(err));
+    }
+  }
+  await sendMessage(chatId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
 
 function settingsText(user: UserRow): string {
@@ -81,7 +104,7 @@ async function refreshConfirmation(
   });
 }
 
-async function showSummary(user: UserRow, chatId: number, monthDate: string): Promise<void> {
+async function showSummary(user: UserRow, chatId: number, monthDate: string, messageId?: number): Promise<void> {
   const snapshot = await getMonthlySnapshot(user.id, monthDate);
   const categories = await getCategories(user.id);
   const s = mergeSettings(user.settings);
@@ -103,10 +126,10 @@ async function showSummary(user: UserRow, chatId: number, monthDate: string): Pr
     const pct = Math.round((snapshot.expense / s.global_budget) * 100);
     lines.push("", `Presupuesto global: ${pct}% de ${formatCOP(s.global_budget)}`);
   }
-  await sendMessage(chatId, lines.join("\n"), { reply_markup: { inline_keyboard: mainMenu() } });
+  await replyTo(chatId, lines.join("\n"), mainMenu(), messageId);
 }
 
-async function showAccounts(user: UserRow, chatId: number): Promise<void> {
+async function showAccounts(user: UserRow, chatId: number, messageId?: number): Promise<void> {
   const accounts = await getAccounts(user.id);
   const lines = [bold("💳 Cuentas y saldos")];
   for (const a of accounts) {
@@ -115,10 +138,10 @@ async function showAccounts(user: UserRow, chatId: number): Promise<void> {
       : "";
     lines.push(`• ${a.name}: ${bold(formatCOP(a.balance))}${extra}`);
   }
-  await sendMessage(chatId, lines.join("\n"), { reply_markup: { inline_keyboard: mainMenu() } });
+  await replyTo(chatId, lines.join("\n"), mainMenu(), messageId);
 }
 
-async function showBudgets(user: UserRow, chatId: number): Promise<void> {
+async function showBudgets(user: UserRow, chatId: number, messageId?: number): Promise<void> {
   const s = mergeSettings(user.settings);
   const categories = await getCategories(user.id);
   const from = `${todayInBogota().slice(0, 7)}-01`;
@@ -146,10 +169,10 @@ async function showBudgets(user: UserRow, chatId: number): Promise<void> {
     const total = txs.filter((t) => t.type === "expense").reduce((sum, t) => sum + toNumber(t.amount), 0);
     lines.push("", `Global: ${formatCOP(total)} / ${formatCOP(s.global_budget)}`);
   }
-  await sendMessage(chatId, lines.join("\n"), { reply_markup: { inline_keyboard: mainMenu() } });
+  await replyTo(chatId, lines.join("\n"), mainMenu(), messageId);
 }
 
-async function showRecurring(user: UserRow, chatId: number, onlyPending = false): Promise<void> {
+async function showRecurring(user: UserRow, chatId: number, onlyPending = false, messageId?: number): Promise<void> {
   const rules = (await getRecurringRules(user.id)).filter((r) => !onlyPending || r.pending_confirmation);
   const accounts = await getAccounts(user.id);
   const lines = [bold(onlyPending ? "⏳ Confirmaciones pendientes" : "🔁 Gastos e ingresos recurrentes")];
@@ -169,64 +192,71 @@ async function showRecurring(user: UserRow, chatId: number, onlyPending = false)
       { text: `✅ ${r.name}`, callback_data: `rec:yes:${shortId(r.id)}:${r.next_due}` },
       { text: `⏭️ Omitir`, callback_data: `rec:no:${shortId(r.id)}:${r.next_due}` },
     ]);
-  await sendMessage(chatId, lines.join("\n"), {
-    reply_markup: { inline_keyboard: pendingButtons.length ? [...pendingButtons, ...mainMenu()] : mainMenu() },
-  });
-}
-
-async function sendLoginCode(user: UserRow, chatId: number): Promise<void> {
-  const code = await issueLoginCode(user.id, chatId);
-  const loginUrl = env.appUrl() ? `${env.appUrl()}/login` : "la app web";
-  await sendMessage(
+  await replyTo(
     chatId,
-    [
-      bold("🔐 Código para entrar a la web"),
-      `Tu código es: <code>${code}</code>`,
-      `Ábrelo en ${loginUrl} y escríbelo para iniciar sesión.`,
-      "Válido por 10 minutos y de un solo uso. Si pides otro, el anterior deja de servir.",
-    ].join("\n"),
-    { reply_markup: { inline_keyboard: mainMenu() } },
+    lines.join("\n"),
+    pendingButtons.length ? [...pendingButtons, ...mainMenu()] : mainMenu(),
+    messageId,
   );
 }
 
-async function handleSection(user: UserRow, chatId: number, section: string): Promise<void> {
+async function sendLoginCode(user: UserRow, chatId: number, messageId?: number): Promise<void> {
+  const code = await issueLoginCode(user.id, chatId);
+  const loginUrl = env.appUrl() ? `${env.appUrl()}/login` : "la app web";
+  await replyTo(
+    chatId,
+    [
+      bold("🔐 Tu código para la web"),
+      `<code>${code}</code>`,
+      "",
+      `Válido 10 min y un solo uso. Entra en ${loginUrl}`,
+    ].join("\n"),
+    mainMenu(),
+    messageId,
+  );
+}
+
+async function handleSection(user: UserRow, chatId: number, section: string, messageId?: number): Promise<void> {
   switch (section) {
     case "login":
-      return sendLoginCode(user, chatId);
+      return sendLoginCode(user, chatId, messageId);
     case "resumen":
-      return showSummary(user, chatId, todayInBogota());
+      return showSummary(user, chatId, todayInBogota(), messageId);
     case "cuentas":
-      return showAccounts(user, chatId);
+      return showAccounts(user, chatId, messageId);
     case "presupuestos":
-      return showBudgets(user, chatId);
+      return showBudgets(user, chatId, messageId);
     case "recurrentes":
-      return showRecurring(user, chatId);
+      return showRecurring(user, chatId, false, messageId);
     case "pendientes":
-      return showRecurring(user, chatId, true);
-    case "ajustes":
-      return sendMessage(chatId, settingsText(user), {
-        reply_markup: { inline_keyboard: settingsKeyboard(user.settings.llm_enabled, user.settings.notifications_enabled) },
-      });
+      return showRecurring(user, chatId, true, messageId);
+    case "ajustes": {
+      const s = mergeSettings(user.settings);
+      return replyTo(
+        chatId,
+        settingsText(user),
+        settingsKeyboard(s.llm_enabled, s.notifications_enabled),
+        messageId,
+      );
+    }
     case "ayuda":
-      return sendMessage(
+      return replyTo(
         chatId,
         [
-          bold("❓ Cómo usar el bot"),
-          "Escribe tu gasto o ingreso en lenguaje natural:",
+          bold("❓ Ayuda"),
+          "Registra movimientos en lenguaje natural:",
           "• <code>café 3.500 nequi</code>",
           "• <code>pagué arriendo 1.200.000 ayer débito</code>",
           "• <code>recibí nómina 4.200.000</code>",
           "• <code>transferí 50.000 de efectivo a nequi</code>",
-          "• <code>taxi 18k hoy</code>",
           "",
-          bold("Comandos"),
-          "/resumen · /cuentas · /presupuestos · /recurrentes",
-          "/pendientes · /ajustes · /deshacer · /probar · /login",
-          "/vincular CODIGO · une este chat con tu cuenta web (Ajustes → Vincular Telegram)",
+          "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /ajustes · /login",
           "",
-          "Después de registrar puedes cambiar la categoría, la cuenta o deshacer con los botones.",
+          "Tras registrar puedes cambiar la categoría o la cuenta, o deshacer con los botones.",
+          "¿Cuenta web? /login para entrar o /vincular CÓDIGO para unir este chat.",
         ].join("\n"),
-        { reply_markup: { inline_keyboard: mainMenu() } },
+        mainMenu(),
+        messageId,
       );
   }
 }
@@ -242,7 +272,7 @@ async function handleCommand(
     case "start":
       await sendMessage(
         chatId,
-        `¡Hola, ${user.first_name}! 👋 Tu gestor de finanzas en COP está listo.\n\nEscribe algo como <code>café 3.500 nequi</code> para registrar tu primer movimiento, o usa el menú:`,
+        `¡Hola, ${user.first_name}! 👋\n\nRegistra un gasto escribiendo, por ejemplo:\n<code>café 3.500 nequi</code>\n\nUsa los botones o /ayuda para ver las opciones.`,
         { reply_markup: { inline_keyboard: mainMenu() } },
       );
       return;
@@ -406,7 +436,7 @@ async function handleCallback(
 
   if (parts[0] === "menu") {
     await answerCallbackQuery(callbackQueryId, "");
-    return handleSection(user, chatId, parts[1]);
+    return handleSection(user, chatId, parts[1], messageId);
   }
 
   // Confirmación / edición de movimientos
@@ -542,13 +572,16 @@ async function handleCallback(
     if (data === "set:all:toggle") patch.notifications_enabled = !s.notifications_enabled;
     if (data === "set:done") {
       await answerCallbackQuery(callbackQueryId, "Ajustes guardados");
-      await editMessageText(chatId, messageId, "✅ Ajustes guardados");
+      await editMessageText(chatId, messageId, "✅ Ajustes guardados.", {
+        reply_markup: { inline_keyboard: mainMenu() },
+      });
       return;
     }
     const updated = await updateUserSettings(userId, patch);
+    const updatedSettings = mergeSettings(updated.settings);
     await answerCallbackQuery(callbackQueryId, "Actualizado");
     await editMessageText(chatId, messageId, settingsText(updated), {
-      reply_markup: { inline_keyboard: settingsKeyboard(updated.settings.llm_enabled, updated.settings.notifications_enabled) },
+      reply_markup: { inline_keyboard: settingsKeyboard(updatedSettings.llm_enabled, updatedSettings.notifications_enabled) },
     });
     return;
   }
