@@ -744,7 +744,12 @@ async function handleCallback(
     }
 
     if (parts[1] === "edit") {
-      const field = parts[2] as EditField;
+      // Los botones usan rem_time/sum_time; se aceptan también los nombres completos.
+      const aliases: Record<string, EditField> = {
+        rem_time: "reminder_time",
+        sum_time: "summary_time",
+      };
+      const field = (aliases[parts[2] || ""] ?? parts[2]) as EditField;
       if (!(field in EDIT_PROMPTS)) return answerCallbackQuery(callbackQueryId, "Opción inválida");
       await answerCallbackQuery(callbackQueryId, "Escribe el valor en el mensaje de abajo");
       await sendEditPrompt(chatId, field);
