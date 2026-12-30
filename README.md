@@ -116,7 +116,7 @@ Añade `GEMINI_API_KEY` en Vercel y activa la opción en `/ajustes` o en la app 
 - **Vercel Hobby** solo permite un Cron al día; por eso `vercel.json` programa `0 1 * * *` (01:00 UTC = 20:00 Bogotá) y `/api/cron/run` decide qué avisos tocan según la hora `America/Bogota` de cada usuario. Para que funcionen **todos** los horarios configurables gratis, crea un trabajo en [cron-job.org](https://console.cron-job.org/) con:
   - **URL:** `https://TU-APP.vercel.app/api/cron/run` (método GET)
   - **Advanced → Headers:** `Authorization: Bearer TU_CRON_SECRET` (el mismo valor de `CRON_SECRET` en Vercel)
-  - **Schedule:** cada 15 minutos (`*/15 * * * *`); las ejecuciones sin avisos pendientes no hacen nada y no envían mensajes.
+  - **Schedule:** cada 15 minutos (`*/15 * * * *`) o cada 5 minutos si tu plan de cron-job.org lo permite; las ejecuciones sin avisos pendientes no hacen nada y no envían mensajes. Los recordatorios y resúmenes se envían en la primera pasada posterior a la hora configurada (no exigen coincidencia exacta al minuto), una sola vez al día gracias a `notifications_log`.
   O pasa al plan Pro y cambia el schedule en `vercel.json`.
 - **No hay sincronización bancaria**: los saldos se derivan de los movimientos que registras por chat o por la web.
 - Todos los datos viven en **tu propio proyecto de Supabase**; no se envían a ningún tercero salvo la llamada opcional a Gemini cuando activas la IA.

@@ -55,6 +55,25 @@ function adjustTime(hhmm: string, deltaMinutes: number): string {
 
 export { shiftTime, adjustTime };
 
+function minutesOfDay(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return -1;
+  return h * 60 + m;
+}
+
+/**
+ * true si la hora actual (HH:mm, America/Bogota) ya alcanzó la hora configurada.
+ * Evita depender de que el cron caiga en el minuto exacto: si la pasada se retrasa
+ * o el horario no está alineado con el schedule, el aviso se envía en la primera
+ * pasada posterior. sendOnce (dedupe por día) garantiza un solo envío.
+ */
+export function isTimeReached(current: string, target: string): boolean {
+  const nowMin = minutesOfDay(current);
+  const targetMin = minutesOfDay(target);
+  if (nowMin < 0 || targetMin < 0) return false;
+  return nowMin >= targetMin;
+}
+
 async function buildSummaryText(user: UserRow, monthDate: string): Promise<string> {
   const snapshot = await getMonthlySnapshot(user.id, monthDate);
   const lines = [
@@ -85,7 +104,7 @@ async function processUser(user: UserRow, now: Date): Promise<JobResult> {
   const month = monthStart(date);
 
   // 1. Recordatorio diario de registrar gastos
-  if (settings.reminder_enabled && time === settings.reminder_time) {
+  if (settings.reminder_enabled && isTimeReached(time, settings.reminder_time)) {
     const todayTx = await getTransactions(user.id, { from: date, to: date });
     const text = todayTx.length === 0
       ? `👋 ${bold("Recordatorio del día")}\n¿Ya registraste lo que gastaste hoy?\n\nEjemplo: <code>café 3.500 nequi</code> o <code>pagué arriendo 1.200.000</code>`
@@ -96,7 +115,7 @@ async function processUser(user: UserRow, now: Date): Promise<JobResult> {
 
   // 2. Resumen diario / semanal
   const summaryDue = settings.summary_frequency === "daily" || weekday === settings.summary_weekday;
-  if (settings.summary_enabled && summaryDue && time === settings.summary_time) {
+  if (settings.summary_enabled && summaryDue && isTimeReached(time, settings.summary_time)) {
     const text = await buildSummaryText(user, date);
     const sent = await sendOnce(user.id, "summary", `summary:${user.id}:${date}`, user.chat_id, text);
     if (sent) actions.push("resumen");
