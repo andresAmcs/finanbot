@@ -46,6 +46,9 @@ export interface SendMessageOptions {
     keyboard?: Array<Array<{ text: string }>>;
     resize_keyboard?: boolean;
     one_time_keyboard?: boolean;
+    force_reply?: boolean;
+    input_field_placeholder?: string;
+    selective?: boolean;
   };
   disable_notification?: boolean;
 }

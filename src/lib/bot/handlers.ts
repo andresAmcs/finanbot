@@ -1,7 +1,7 @@
 import { mergeSettings } from "../defaults";
 import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
-import { advanceDue, adjustTime, runJobs } from "../jobs/run";
+import { advanceDue, runJobs } from "../jobs/run";
 import { linkTelegramAccount } from "../link";
 import { issueLoginCode } from "../login-codes";
 import { clearAuthAttempts, consumeAuthAttempt } from "../rate-limit";
@@ -22,7 +22,7 @@ import {
 import { expandId, shortId } from "../shortid";
 import { answerCallbackQuery, bold, editMessageText, sendMessage, type InlineButton, type TelegramUpdate } from "../telegram";
 import type { AccountRow, CategoryRow, TransactionRow, UserRow, UserSettings } from "../types";
-import { mainMenu, settingsKeyboard, txActions } from "./keyboards";
+import { budgetKeyboard, mainMenu, reminderKeyboard, settingsMenu, summaryKeyboard, txActions } from "./keyboards";
 
 const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
@@ -62,18 +62,181 @@ async function replyTo(
   await sendMessage(chatId, text, { reply_markup: { inline_keyboard: keyboard } });
 }
 
+const WEEKDAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+
+type SettingsSection = "home" | "rem" | "sum" | "budget";
+
 function settingsText(user: UserRow): string {
   const s = mergeSettings(user.settings);
-  const days = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
   return [
-    bold("⚙️ Ajustes de notificaciones"),
-    `Recordatorio diario: ${s.reminder_enabled ? s.reminder_time : "desactivado"}`,
-    `Resumen: ${s.summary_enabled ? (s.summary_frequency === "daily" ? "diario" : `semanal (${days[s.summary_weekday]})`) : "desactivado"} a las ${s.summary_time}`,
-    `Alerta de presupuesto: ${s.budget_alert_pct}%`,
-    `Presupuesto global: ${s.global_budget > 0 ? formatCOP(s.global_budget) : "sin límite"}`,
-    `Interpretación con IA: ${s.llm_enabled ? "activada" : "desactivada"}`,
-    `Notificaciones: ${s.notifications_enabled ? "activas" : "en pausa"}`,
+    bold("⚙️ Ajustes"),
+    `🔔 Recordatorio: ${s.reminder_enabled ? `activado · ${s.reminder_time}` : "desactivado"}`,
+    `📊 Resumen: ${s.summary_enabled ? `${s.summary_frequency === "daily" ? "diario" : `semanal (${WEEKDAYS[s.summary_weekday]})`} · ${s.summary_time}` : "desactivado"}`,
+    `🎯 Presupuesto: alerta ${s.budget_alert_pct}% · global ${s.global_budget > 0 ? formatCOP(s.global_budget) : "sin límite"}`,
+    `🤖 IA: ${s.llm_enabled ? "activada" : "desactivada"}`,
+    `${s.notifications_enabled ? "🔔" : "🔕"} Avisos: ${s.notifications_enabled ? "activos" : "en pausa"}`,
   ].join("\n");
+}
+
+/** Texto y botonera de Ajustes: portada o submenú de edición de cada sección. */
+function settingsView(user: UserRow, section: SettingsSection): { text: string; keyboard: InlineButton[][] } {
+  const s = mergeSettings(user.settings);
+  if (section === "rem") {
+    return {
+      text: [
+        bold("🔔 Recordatorio diario"),
+        `Estado: ${s.reminder_enabled ? "activado" : "desactivado"}`,
+        `Hora: ${s.reminder_time}`,
+        "",
+        "Te recuerda registrar los gastos del día (hora de Bogotá).",
+      ].join("\n"),
+      keyboard: reminderKeyboard(s.reminder_enabled),
+    };
+  }
+  if (section === "sum") {
+    return {
+      text: [
+        bold("📊 Resumen"),
+        `Estado: ${s.summary_enabled ? "activado" : "desactivado"}`,
+        `Frecuencia: ${s.summary_frequency === "daily" ? "diario" : "semanal"}`,
+        ...(s.summary_frequency === "weekly" ? [`Día: ${WEEKDAYS[s.summary_weekday]}`] : []),
+        `Hora: ${s.summary_time}`,
+      ].join("\n"),
+      keyboard: summaryKeyboard(s.summary_enabled, s.summary_frequency, s.summary_weekday),
+    };
+  }
+  if (section === "budget") {
+    return {
+      text: [
+        bold("🎯 Presupuesto"),
+        `Alerta: al ${s.budget_alert_pct}% (⚠️ cerca del límite · 🚨 si se supera)`,
+        `Global mensual: ${s.global_budget > 0 ? formatCOP(s.global_budget) : "sin límite"}`,
+        "",
+        "Los presupuestos por categoría se editan en la app web → Presupuestos.",
+      ].join("\n"),
+      keyboard: budgetKeyboard(),
+    };
+  }
+  return {
+    text: settingsText(user),
+    keyboard: settingsMenu(s.llm_enabled, s.notifications_enabled),
+  };
+}
+
+// --- Edición de valores escribiéndolos como respuesta a un mensaje del bot ---
+
+type EditField = "reminder_time" | "summary_time" | "budget_alert_pct" | "global_budget";
+
+const EDIT_PROMPTS: Record<EditField, { text: string; placeholder: string; section: SettingsSection }> = {
+  reminder_time: {
+    text: "✏️ Hora del recordatorio\nEscribe la hora en formato HH:MM (ej. 20:30):",
+    placeholder: "20:30",
+    section: "rem",
+  },
+  summary_time: {
+    text: "✏️ Hora del resumen\nEscribe la hora en formato HH:MM (ej. 21:00):",
+    placeholder: "21:00",
+    section: "sum",
+  },
+  budget_alert_pct: {
+    text: "✏️ Alerta de presupuesto\nEscribe el porcentaje de alerta (10 a 200, ej. 80):",
+    placeholder: "80",
+    section: "budget",
+  },
+  global_budget: {
+    text: "✏️ Presupuesto global\nEscribe el monto mensual en pesos (ej. 2.000.000) o 0 para sin límite:",
+    placeholder: "2.000.000",
+    section: "budget",
+  },
+};
+
+function detectPromptField(replyText: string): EditField | null {
+  const normalized = replyText.trim();
+  for (const [field, prompt] of Object.entries(EDIT_PROMPTS) as Array<[EditField, { text: string }]>) {
+    if (prompt.text === normalized) return field;
+  }
+  return null;
+}
+
+async function sendEditPrompt(chatId: number, field: EditField): Promise<void> {
+  const prompt = EDIT_PROMPTS[field];
+  await sendMessage(chatId, prompt.text, {
+    reply_markup: {
+      force_reply: true,
+      input_field_placeholder: prompt.placeholder,
+      selective: true,
+    },
+  });
+}
+
+function parseTimeInput(raw: string): string | null {
+  const value = raw.trim().replace(".", ":");
+  const match = /^([01]?\d|2[0-3])(?::([0-5]\d))?$/.exec(value);
+  if (!match) return null;
+  return `${match[1].padStart(2, "0")}:${match[2] ?? "00"}`;
+}
+
+function parsePercentInput(raw: string): number | null {
+  const match = /^(\d{1,3})\s*%?$/.exec(raw.trim());
+  if (!match) return null;
+  const value = Number(match[1]);
+  return value >= 10 && value <= 200 ? value : null;
+}
+
+function parseBudgetInput(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase();
+  if (["0", "sin limite", "sin límite", "ninguno"].includes(cleaned)) return 0;
+  const digits = cleaned.replace(/[^\d]/g, "");
+  if (!digits) return null;
+  const value = Number(digits);
+  return Number.isFinite(value) && value >= 0 && value <= 1_000_000_000_000 ? value : null;
+}
+
+async function handlePromptReply(
+  user: UserRow,
+  chatId: number,
+  field: EditField,
+  raw: string,
+  promptMessageId: number,
+): Promise<void> {
+  let patch: Partial<UserSettings> | null = null;
+  switch (field) {
+    case "reminder_time": {
+      const time = parseTimeInput(raw);
+      if (time) patch = { reminder_time: time };
+      break;
+    }
+    case "summary_time": {
+      const time = parseTimeInput(raw);
+      if (time) patch = { summary_time: time };
+      break;
+    }
+    case "budget_alert_pct": {
+      const pct = parsePercentInput(raw);
+      if (pct !== null) patch = { budget_alert_pct: pct };
+      break;
+    }
+    case "global_budget": {
+      const budget = parseBudgetInput(raw);
+      if (budget !== null) patch = { global_budget: budget };
+      break;
+    }
+  }
+
+  if (!patch) {
+    await sendMessage(chatId, "❌ Valor inválido. Inténtalo de nuevo con el formato indicado.");
+    await sendEditPrompt(chatId, field);
+    return;
+  }
+
+  try {
+    const updated = await updateUserSettings(user.id, patch);
+    const view = settingsView(updated, EDIT_PROMPTS[field].section);
+    await replyTo(chatId, view.text, view.keyboard, promptMessageId);
+  } catch (err) {
+    console.error("[ajustes] No se pudo guardar:", err);
+    await sendMessage(chatId, `No pude guardar el cambio: ${errorMessage(err)}`);
+  }
 }
 
 async function confirmationText(tx: TransactionRow, accounts: AccountRow[], categories: CategoryRow[]): Promise<string> {
@@ -231,13 +394,8 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
     case "pendientes":
       return showRecurring(user, chatId, true, messageId);
     case "ajustes": {
-      const s = mergeSettings(user.settings);
-      return replyTo(
-        chatId,
-        settingsText(user),
-        settingsKeyboard(s.llm_enabled, s.notifications_enabled),
-        messageId,
-      );
+      const view = settingsView(user, "home");
+      return replyTo(chatId, view.text, view.keyboard, messageId);
     }
     case "ayuda":
       return replyTo(
@@ -558,18 +716,10 @@ async function handleCallback(
     return;
   }
 
-  // Ajustes
+  // Ajustes: portada, submenús y edición de valores.
   if (parts[0] === "set") {
     const s = mergeSettings(user.settings);
-    const patch: Partial<UserSettings> = {};
-    if (data === "set:rem:-30") patch.reminder_time = adjustTime(s.reminder_time, -30);
-    if (data === "set:rem:+30") patch.reminder_time = adjustTime(s.reminder_time, 30);
-    if (data === "set:sum:+30") patch.summary_time = adjustTime(s.summary_time, 30);
-    if (data === "set:sum:-30") patch.summary_time = adjustTime(s.summary_time, -30);
-    if (data === "set:sum:freq") patch.summary_frequency = s.summary_frequency === "daily" ? "weekly" : "daily";
-    if (data === "set:sum:day") patch.summary_weekday = (s.summary_weekday + 1) % 7;
-    if (data === "set:llm:toggle") patch.llm_enabled = !s.llm_enabled;
-    if (data === "set:all:toggle") patch.notifications_enabled = !s.notifications_enabled;
+
     if (data === "set:done") {
       await answerCallbackQuery(callbackQueryId, "Ajustes guardados");
       await editMessageText(chatId, messageId, "✅ Ajustes guardados.", {
@@ -577,12 +727,47 @@ async function handleCallback(
       });
       return;
     }
-    const updated = await updateUserSettings(userId, patch);
-    const updatedSettings = mergeSettings(updated.settings);
-    await answerCallbackQuery(callbackQueryId, "Actualizado");
-    await editMessageText(chatId, messageId, settingsText(updated), {
-      reply_markup: { inline_keyboard: settingsKeyboard(updatedSettings.llm_enabled, updatedSettings.notifications_enabled) },
-    });
+
+    if (parts[1] === "open") {
+      const section: SettingsSection = parts[2] === "rem" || parts[2] === "sum" || parts[2] === "budget" ? parts[2] : "home";
+      const view = settingsView(user, section);
+      await answerCallbackQuery(callbackQueryId, "");
+      await replyTo(chatId, view.text, view.keyboard, messageId);
+      return;
+    }
+
+    if (data === "set:home") {
+      const view = settingsView(user, "home");
+      await answerCallbackQuery(callbackQueryId, "");
+      await replyTo(chatId, view.text, view.keyboard, messageId);
+      return;
+    }
+
+    if (parts[1] === "edit") {
+      const field = parts[2] as EditField;
+      if (!(field in EDIT_PROMPTS)) return answerCallbackQuery(callbackQueryId, "Opción inválida");
+      await answerCallbackQuery(callbackQueryId, "Escribe el valor en el mensaje de abajo");
+      await sendEditPrompt(chatId, field);
+      return;
+    }
+
+    const patch: Partial<UserSettings> = {};
+    if (data === "set:llm:toggle") patch.llm_enabled = !s.llm_enabled;
+    if (data === "set:all:toggle") patch.notifications_enabled = !s.notifications_enabled;
+    if (data === "set:rem:toggle") patch.reminder_enabled = !s.reminder_enabled;
+    if (data === "set:sum:toggle") patch.summary_enabled = !s.summary_enabled;
+    if (data === "set:sum:freq") patch.summary_frequency = s.summary_frequency === "daily" ? "weekly" : "daily";
+    if (parts[1] === "sum" && parts[2] === "day" && parts[3] !== undefined) {
+      const day = Number(parts[3]);
+      if (Number.isInteger(day) && day >= 0 && day <= 6) patch.summary_weekday = day;
+    }
+
+    const updated = Object.keys(patch).length ? await updateUserSettings(userId, patch) : user;
+    const section: SettingsSection =
+      parts[1] === "rem" ? "rem" : parts[1] === "sum" ? "sum" : "home";
+    const view = settingsView(updated, section);
+    await answerCallbackQuery(callbackQueryId, Object.keys(patch).length ? "Actualizado" : "");
+    await replyTo(chatId, view.text, view.keyboard, messageId);
     return;
   }
 
@@ -595,7 +780,10 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   if (msg?.from && !msg.from.is_bot && msg.chat.type === "private" && (msg.text || msg.caption)) {
     const user = await ensureTelegramUser(msg.from.id, msg.chat.id, msg.from.username, msg.from.first_name);
     const text = (msg.text || msg.caption || "").trim();
-    if (text.startsWith("/")) {
+    const promptField = msg.reply_to_message?.text ? detectPromptField(msg.reply_to_message.text) : null;
+    if (promptField && msg.reply_to_message) {
+      await handlePromptReply(user, msg.chat.id, promptField, text, msg.reply_to_message.message_id);
+    } else if (text.startsWith("/")) {
       const [rawCmd, ...rest] = text.split(/\s+/);
       const cmd = rawCmd.split("@")[0].slice(1).toLowerCase();
       await handleCommand(user, msg.chat.id, cmd, rest.join(" ").trim(), msg.message_id);
