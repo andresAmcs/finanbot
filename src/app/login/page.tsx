@@ -98,7 +98,7 @@ export default function LoginPage() {
                   ) : (
                     "tu bot de Telegram"
                   )}{" "}
-                  (o pulsa <b>🔐 Código web</b> en Ajustes).
+                  (o pulsa <b>Código web</b> en Ajustes).
                 </li>
                 <li>Copia el código de 6 dígitos que te responde el bot.</li>
                 <li>Escríbelo abajo para iniciar sesión.</li>

@@ -1,5 +1,6 @@
 "use client";
 
+import { PlusIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
@@ -195,7 +196,10 @@ export default function CuentasPage() {
                 </>
               )}
             </div>
-            <button className="btn btn-ghost" disabled={busy}>+ Crear cuenta</button>
+            <button className="btn btn-ghost" disabled={busy}>
+              <PlusIcon className="h-3.5 w-3.5" />
+              Crear cuenta
+            </button>
           </form>
         </div>
       </div>

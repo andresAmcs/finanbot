@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowsRightLeftIcon, PlusIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { CategoryPie, DailyBars } from "@/components/Charts";
 import { formatCOP, formatDateHuman, toNumber } from "@/lib/format";
@@ -24,10 +25,13 @@ export function DashboardClient({ userName, accounts, categories, transactions, 
     <div className="page">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hola, {userName} 👋</h1>
+          <h1 className="page-title">Hola, {userName}</h1>
           <p className="page-subtitle">Panorama de tus finanzas en pesos colombianos</p>
         </div>
-        <Link href="/movimientos" className="btn btn-primary">+ Nuevo movimiento</Link>
+        <Link href="/movimientos" className="btn btn-primary">
+          <PlusIcon className="h-3.5 w-3.5" />
+          Nuevo movimiento
+        </Link>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -151,7 +155,14 @@ export function DashboardClient({ userName, accounts, categories, transactions, 
                       t.type === "income" ? "text-positive" : t.type === "transfer" ? "text-muted" : "text-ink"
                     }`}
                   >
-                    {t.type === "income" ? "+" : t.type === "expense" ? "−" : "⇄"} {formatCOP(t.amount)}
+                    {t.type === "transfer" ? (
+                      <ArrowsRightLeftIcon className="inline h-3 w-3 align-text-bottom" />
+                    ) : t.type === "income" ? (
+                      "+"
+                    ) : (
+                      "−"
+                    )}{" "}
+                    {formatCOP(t.amount)}
                   </span>
                 </div>
               ))}

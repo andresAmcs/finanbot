@@ -1,5 +1,6 @@
 "use client";
 
+import { ClockIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
@@ -109,7 +110,12 @@ export default function RecurrentesPage() {
               <div className="flex-1 min-w-48">
                 <div className="font-semibold text-xs text-ink">
                   {r.name}{" "}
-                  {r.pending_confirmation && <span className="text-[10px] text-warning">⏳ Pendiente</span>}
+                  {r.pending_confirmation && (
+                    <span className="text-[10px] text-warning inline-flex items-center gap-1">
+                      <ClockIcon className="h-3 w-3" />
+                      Pendiente
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-muted mt-0.5">
                   {categoryName(r.category_id)} · {accountName(r.account_id)} · {r.frequency} · próx. {formatDateHuman(r.next_due)}

@@ -1,17 +1,29 @@
 "use client";
 
+import {
+  ArrowLeftStartOnRectangleIcon,
+  ArrowPathIcon,
+  ArrowsRightLeftIcon,
+  Bars3Icon,
+  ChartPieIcon,
+  Cog6ToothIcon,
+  HomeIcon,
+  UserIcon,
+  WalletIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ThemeToggle } from "./Theme";
 
 const LINKS = [
-  { href: "/", label: "Resumen", icon: "◫" },
-  { href: "/movimientos", label: "Movimientos", icon: "☰" },
-  { href: "/presupuestos", label: "Presupuestos", icon: "◎" },
-  { href: "/cuentas", label: "Cuentas", icon: "▤" },
-  { href: "/recurrentes", label: "Recurrentes", icon: "↻" },
-  { href: "/ajustes", label: "Ajustes", icon: "⚙" },
+  { href: "/", label: "Resumen", Icon: HomeIcon },
+  { href: "/movimientos", label: "Movimientos", Icon: ArrowsRightLeftIcon },
+  { href: "/presupuestos", label: "Presupuestos", Icon: ChartPieIcon },
+  { href: "/cuentas", label: "Cuentas", Icon: WalletIcon },
+  { href: "/recurrentes", label: "Recurrentes", Icon: ArrowPathIcon },
+  { href: "/ajustes", label: "Ajustes", Icon: Cog6ToothIcon },
 ];
 
 export function AppShell({ children, userName }: { children: React.ReactNode; userName?: string }) {
@@ -36,43 +48,47 @@ export function AppShell({ children, userName }: { children: React.ReactNode; us
           </div>
           <button
             type="button"
-            className="md:hidden text-sidebar-text text-xs"
+            className="md:hidden text-sidebar-text"
             onClick={() => setMenuOpen(false)}
             aria-label="Cerrar menú"
           >
-            ✕
+            <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
 
         <nav className="flex flex-col gap-0.5 flex-1">
-          {LINKS.map((link) => {
-            const active = pathname === link.href;
+          {LINKS.map(({ href, label, Icon }) => {
+            const active = pathname === href;
             return (
               <Link
-                key={link.href}
-                href={link.href}
+                key={href}
+                href={href}
                 onClick={() => setMenuOpen(false)}
                 className={`flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                   active ? "bg-accent text-white" : "text-sidebar-text hover:bg-white/5"
                 }`}
               >
-                <span className="w-4 text-center opacity-80">{link.icon}</span>
-                {link.label}
+                <Icon className="h-4 w-4 shrink-0 opacity-90" />
+                {label}
               </Link>
             );
           })}
         </nav>
 
         <div className="mt-4 border-t border-white/10 pt-3 space-y-2 text-[11px] text-sidebar-text">
-          <div className="truncate px-1">👤 {userName || "Mi cuenta"}</div>
+          <div className="truncate px-1 flex items-center gap-1.5">
+            <UserIcon className="h-3.5 w-3.5 shrink-0" />
+            {userName || "Mi cuenta"}
+          </div>
           <div className="[&_.btn]:bg-transparent [&_.btn]:border-white/15 [&_.btn]:text-sidebar-text [&_.btn]:hover:bg-white/5">
             <ThemeToggle />
           </div>
           <button
             type="button"
             onClick={logout}
-            className="px-1 text-sidebar-text hover:text-white underline"
+            className="px-1 text-sidebar-text hover:text-white inline-flex items-center gap-1.5"
           >
+            <ArrowLeftStartOnRectangleIcon className="h-3.5 w-3.5" />
             Cerrar sesión
           </button>
         </div>
@@ -86,10 +102,10 @@ export function AppShell({ children, userName }: { children: React.ReactNode; us
             <button
               type="button"
               onClick={() => setMenuOpen(!menuOpen)}
-              className="px-2 py-1 border border-white/20 rounded text-xs"
+              className="p-1 border border-white/20 rounded"
               aria-label="Abrir menú"
             >
-              ☰
+              <Bars3Icon className="h-5 w-5" />
             </button>
           </div>
         </header>

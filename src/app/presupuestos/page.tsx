@@ -1,5 +1,6 @@
 "use client";
 
+import { PlusIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
@@ -171,7 +172,10 @@ export default function PresupuestosPage() {
             <label className="label">Presupuesto mensual</label>
             <input className="input" type="number" min="0" value={newBudget} onChange={(e) => setNewBudget(e.target.value)} />
           </div>
-          <button className="btn btn-ghost" disabled={busy}>+ Crear categoría</button>
+          <button className="btn btn-ghost" disabled={busy}>
+            <PlusIcon className="h-3.5 w-3.5" />
+            Crear categoría
+          </button>
         </form>
       </div>
     </AppShell>

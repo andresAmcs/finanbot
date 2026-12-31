@@ -1,5 +1,6 @@
 "use client";
 
+import { CheckIcon, ExclamationTriangleIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import { Modal, useModal } from "@/components/Modal";
 import { formatCOP, formatDateHuman } from "@/lib/format";
@@ -240,7 +241,12 @@ export function ImportModal({
                     </td>
                     <td className="px-2.5 py-1.5 font-medium text-ink">
                       {item.description}
-                      {item.warning && <div className="text-[10px] font-normal text-warning mt-0.5">⚠️ {item.warning}</div>}
+                      {item.warning && (
+                        <div className="text-[10px] font-normal text-warning mt-0.5 inline-flex items-start gap-1">
+                          <ExclamationTriangleIcon className="h-3 w-3 shrink-0 mt-px" />
+                          <span>{item.warning}</span>
+                        </div>
+                      )}
                     </td>
                     <td className="px-2.5 py-1.5 text-muted">{item.category_name}</td>
                     <td className="px-2.5 py-1.5 text-muted">{item.account_name}</td>
@@ -259,10 +265,12 @@ export function ImportModal({
 
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => void confirmBatch()} disabled={confirming} className="btn btn-primary">
-              {confirming ? "Procesando…" : `✅ Confirmar importación (${batch.items.length})`}
+              <CheckIcon className="h-3.5 w-3.5" />
+              {confirming ? "Procesando…" : `Confirmar importación (${batch.items.length})`}
             </button>
             <button type="button" onClick={() => void cancelBatch()} disabled={confirming} className="btn btn-ghost">
-              ❌ Cancelar
+              <XMarkIcon className="h-3.5 w-3.5" />
+              Cancelar
             </button>
             {error && <span className="text-[11px] text-negative">{error}</span>}
           </div>

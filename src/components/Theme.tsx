@@ -1,5 +1,6 @@
 "use client";
 
+import { MoonIcon, SunIcon } from "@heroicons/react/24/outline";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 type Theme = "light" | "dark";
@@ -45,7 +46,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       aria-label="Cambiar tema claro u oscuro"
       title="Cambiar tema claro/oscuro"
     >
-      <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
+      {theme === "dark" ? <SunIcon className="h-3.5 w-3.5 shrink-0" /> : <MoonIcon className="h-3.5 w-3.5 shrink-0" />}
       <span>{theme === "dark" ? (compact ? "Claro" : "Tema claro") : compact ? "Oscuro" : "Tema oscuro"}</span>
     </button>
   );

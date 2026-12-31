@@ -1,5 +1,6 @@
 "use client";
 
+import { CheckCircleIcon, PlayIcon } from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
@@ -204,7 +205,10 @@ export default function AjustesPage() {
             <h2 className="section-title">Probar notificaciones ahora</h2>
             <p className="text-[11px] text-muted mt-0.5">Ejecuta ahora tus avisos pendientes (solo tu cuenta).</p>
           </div>
-          <button onClick={() => void triggerJobs()} disabled={busy} className="btn btn-ghost">▶ Ejecutar tareas</button>
+          <button onClick={() => void triggerJobs()} disabled={busy} className="btn btn-ghost">
+            <PlayIcon className="h-3.5 w-3.5" />
+            Ejecutar tareas
+          </button>
         </div>
 
         <div className="card p-3 space-y-2.5">
@@ -216,8 +220,9 @@ export default function AjustesPage() {
               </p>
             </div>
             {linkState?.linked ? (
-              <span className="text-[11px] font-semibold text-positive bg-positive-soft border border-line rounded px-2 py-1">
-                ✅ Vinculado {linkState.username ? `@${linkState.username}` : `(ID ${linkState.telegramUserId})`}
+              <span className="text-[11px] font-semibold text-positive bg-positive-soft border border-line rounded px-2 py-1 inline-flex items-center gap-1">
+                <CheckCircleIcon className="h-3.5 w-3.5 shrink-0" />
+                Vinculado {linkState.username ? `@${linkState.username}` : `(ID ${linkState.telegramUserId})`}
               </span>
             ) : linkState && !linkState.isWebAccount ? (
               <span className="text-[11px] font-semibold text-warning bg-warning-soft border border-line rounded px-2 py-1">

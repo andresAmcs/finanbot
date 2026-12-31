@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  ArrowDownTrayIcon,
+  ArrowsRightLeftIcon,
+  ArrowUpTrayIcon,
+  PencilSquareIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ImportModal } from "@/components/ImportModal";
@@ -93,8 +101,14 @@ export default function MovimientosPage() {
             <p className="page-subtitle">{filtered.length} resultados · registrados por chat o por web</p>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <button onClick={() => setImportOpen(true)} className="btn btn-ghost">📥 Importar</button>
-            <button onClick={exportCsv} className="btn btn-ghost">⬇ Exportar CSV</button>
+            <button onClick={() => setImportOpen(true)} className="btn btn-ghost">
+              <ArrowUpTrayIcon className="h-3.5 w-3.5" />
+              Importar
+            </button>
+            <button onClick={exportCsv} className="btn btn-ghost">
+              <ArrowDownTrayIcon className="h-3.5 w-3.5" />
+              Exportar CSV
+            </button>
             <button
               onClick={() => {
                 setEditing(null);
@@ -102,7 +116,8 @@ export default function MovimientosPage() {
               }}
               className="btn btn-primary"
             >
-              + Nuevo
+              <PlusIcon className="h-3.5 w-3.5" />
+              Nuevo
             </button>
           </div>
         </div>
@@ -169,7 +184,14 @@ export default function MovimientosPage() {
                       t.type === "income" ? "text-positive" : t.type === "transfer" ? "text-muted" : "text-ink"
                     }`}
                   >
-                    {t.type === "income" ? "+" : t.type === "expense" ? "−" : "⇄"} {formatCOP(t.amount)}
+                    {t.type === "transfer" ? (
+                      <ArrowsRightLeftIcon className="inline h-3 w-3 align-text-bottom" />
+                    ) : t.type === "income" ? (
+                      "+"
+                    ) : (
+                      "−"
+                    )}{" "}
+                    {formatCOP(t.amount)}
                   </td>
                   <td className="px-2.5 py-1.5 text-[10px] text-faint">{t.source}</td>
                   <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
@@ -182,9 +204,11 @@ export default function MovimientosPage() {
                         }}
                         className="btn btn-ghost btn-xs"
                       >
-                        ✏️ Editar
+                        <PencilSquareIcon className="h-3 w-3" />
+                        Editar
                       </button>
                       <button type="button" onClick={() => void remove(t)} className="btn btn-danger btn-xs">
+                        <TrashIcon className="h-3 w-3" />
                         Eliminar
                       </button>
                     </div>

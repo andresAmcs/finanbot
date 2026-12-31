@@ -1,6 +1,12 @@
 "use client";
 
 import {
+  CheckCircleIcon,
+  ExclamationTriangleIcon,
+  InformationCircleIcon,
+  XMarkIcon,
+} from "@heroicons/react/24/outline";
+import {
   createContext,
   useCallback,
   useContext,
@@ -98,14 +104,23 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         >
           <div className="modal-panel w-full max-w-sm p-4" role="dialog" aria-modal="true" aria-label={pending.title}>
             <div className="flex items-start justify-between gap-3">
-              <h2 className="text-sm font-semibold text-ink">{pending.title}</h2>
+              <div className="flex items-start gap-2 min-w-0">
+                {pending.tone === "success" ? (
+                  <CheckCircleIcon className="h-4 w-4 shrink-0 mt-0.5 text-positive" />
+                ) : pending.tone === "danger" ? (
+                  <ExclamationTriangleIcon className="h-4 w-4 shrink-0 mt-0.5 text-negative" />
+                ) : (
+                  <InformationCircleIcon className="h-4 w-4 shrink-0 mt-0.5 text-accent" />
+                )}
+                <h2 className="text-sm font-semibold text-ink">{pending.title}</h2>
+              </div>
               <button
                 type="button"
                 onClick={() => close(false)}
-                className="text-faint hover:text-ink text-xs px-1"
+                className="text-faint hover:text-ink px-1"
                 aria-label="Cerrar"
               >
-                ✕
+                <XMarkIcon className="h-4 w-4" />
               </button>
             </div>
             {pending.message && (
@@ -188,10 +203,10 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="text-faint hover:text-ink text-xs px-1"
+            className="text-faint hover:text-ink px-1"
             aria-label="Cerrar"
           >
-            ✕
+            <XMarkIcon className="h-4 w-4" />
           </button>
         </div>
         <div className="pt-3">{children}</div>
