@@ -1,22 +1,22 @@
 "use client";
 
+import { PaperAirplaneIcon, WalletIcon } from "@heroicons/react/24/outline";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useModal } from "@/components/Modal";
 import { ThemeToggle } from "@/components/Theme";
 
 const BOT_USERNAME = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "";
-type Mode = "telegram" | "login" | "register";
+type Mode = "login" | "register" | "telegram";
 
 export default function LoginPage() {
   const router = useRouter();
   const modal = useModal();
-  const [mode, setMode] = useState<Mode>("telegram");
+  const [mode, setMode] = useState<Mode>("login");
   const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [devCode, setDevCode] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function post(url: string, body: Record<string, unknown>, successMessage?: string) {
@@ -44,51 +44,182 @@ export default function LoginPage() {
     }
   }
 
+  const title =
+    mode === "login" ? "Iniciar sesión" : mode === "register" ? "Crear cuenta" : "Entrar con Telegram";
+  const subtitle =
+    mode === "login"
+      ? "Bienvenido de vuelta. Tus finanzas te esperan."
+      : mode === "register"
+        ? "Empieza a organizar tus finanzas hoy."
+        : "Usa el código de 6 dígitos que te envía el bot.";
+
   return (
-    <main className="min-h-screen flex items-center justify-center p-3 bg-canvas">
-      <div className="card p-5 w-full max-w-sm">
-        <div className="flex items-start justify-between gap-2 mb-3">
-          <div>
-            <h1 className="page-title">Mis Finanzas</h1>
-            <p className="page-subtitle">Registra gastos desde Telegram y consulta tus finanzas aquí.</p>
+    <main className="auth-screen">
+      <div className="absolute top-3 right-3 z-10">
+        <ThemeToggle compact />
+      </div>
+
+      <div className="auth-card">
+        <div className="flex flex-col items-center text-center mb-5">
+          <div className="h-10 w-10 rounded-xl bg-accent-soft border border-line flex items-center justify-center mb-3">
+            <WalletIcon className="h-5 w-5 text-accent" />
           </div>
-          <ThemeToggle compact />
+          <h1 className="text-xl font-bold tracking-tight text-ink">{title}</h1>
+          <p className="text-xs text-muted mt-1">{subtitle}</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 mb-3">
-          <button
-            type="button"
-            className={`btn btn-xs ${mode === "telegram" ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => setMode("telegram")}
-          >
-            Telegram
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${mode === "login" ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => setMode("login")}
-          >
-            Entrar
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${mode === "register" ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => setMode("register")}
-          >
-            Crear cuenta
-          </button>
-        </div>
+        {mode === "login" && (
+          <>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void post("/api/auth/login", { email, password });
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="label" htmlFor="email-login">Correo electrónico</label>
+                <input
+                  id="email-login"
+                  className="input"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="tu@correo.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="password-login">Contraseña</label>
+                <input
+                  id="password-login"
+                  className="input"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="Tu contraseña"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <button className="btn btn-primary w-full py-2.5" disabled={busy || !email || !password}>
+                {busy ? "Entrando…" : "Entrar al panel"}
+              </button>
+              <p className="text-[11px] text-muted text-center pt-1">
+                ¿Primera vez aquí?{" "}
+                <button
+                  type="button"
+                  className="font-semibold text-ink hover:text-accent"
+                  onClick={() => setMode("register")}
+                >
+                  Crea una cuenta
+                </button>
+              </p>
+            </form>
+
+            <div className="my-4 flex items-center gap-2">
+              <span className="h-px flex-1 bg-line" />
+              <span className="text-[10px] uppercase tracking-wide text-faint">o</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+
+            <button type="button" className="btn btn-ghost w-full" onClick={() => setMode("telegram")}>
+              <PaperAirplaneIcon className="h-3.5 w-3.5" />
+              Entrar con código de Telegram
+            </button>
+          </>
+        )}
+
+        {mode === "register" && (
+          <>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void post(
+                  "/api/auth/register",
+                  { email, password, name },
+                  "Tu cuenta fue creada. En Ajustes → Vincular Telegram puedes unirla con tu bot cuando quieras.",
+                );
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="label" htmlFor="name-register">Nombre (opcional)</label>
+                <input
+                  id="name-register"
+                  className="input"
+                  autoComplete="name"
+                  placeholder="Tu nombre"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="email-register">Correo electrónico</label>
+                <input
+                  id="email-register"
+                  className="input"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="tu@correo.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="password-register">Contraseña (mínimo 8 caracteres)</label>
+                <input
+                  id="password-register"
+                  className="input"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  placeholder="Crea una contraseña segura"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <button className="btn btn-primary w-full py-2.5" disabled={busy || !email || password.length < 8}>
+                {busy ? "Creando cuenta…" : "Crear cuenta y entrar"}
+              </button>
+              <p className="text-[11px] text-muted text-center pt-1">
+                ¿Ya tienes cuenta?{" "}
+                <button
+                  type="button"
+                  className="font-semibold text-ink hover:text-accent"
+                  onClick={() => setMode("login")}
+                >
+                  Inicia sesión
+                </button>
+              </p>
+            </form>
+
+            <div className="my-4 flex items-center gap-2">
+              <span className="h-px flex-1 bg-line" />
+              <span className="text-[10px] uppercase tracking-wide text-faint">o</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+
+            <button type="button" className="btn btn-ghost w-full" onClick={() => setMode("telegram")}>
+              <PaperAirplaneIcon className="h-3.5 w-3.5" />
+              Entrar con código de Telegram
+            </button>
+          </>
+        )}
 
         {mode === "telegram" && (
           <>
-            <div className="text-left text-xs text-muted bg-elevated border border-line rounded p-3 mb-3 space-y-1.5">
+            <div className="text-left text-xs text-muted bg-elevated border border-line rounded-md p-3 mb-3 space-y-1.5">
               <p className="font-semibold text-ink">Cómo entrar con Telegram</p>
               <ol className="list-decimal list-inside space-y-1">
                 <li>
                   Envía <code className="font-semibold">/login</code> a{" "}
                   {BOT_USERNAME ? (
                     <a
-                      className="text-accent underline"
+                      className="text-accent underline inline-flex items-center gap-1"
                       href={`https://t.me/${BOT_USERNAME}`}
                       target="_blank"
                       rel="noreferrer"
@@ -106,12 +237,18 @@ export default function LoginPage() {
               <p className="text-[11px] text-faint">El código dura 10 minutos y solo sirve una vez.</p>
             </div>
 
-            <form onSubmit={(e) => { e.preventDefault(); void post("/api/auth/code", { code }); }} className="text-left">
-              <label className="label" htmlFor="login-code">Código de Telegram</label>
-              <div className="flex gap-1.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void post("/api/auth/code", { code });
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="label" htmlFor="login-code">Código de Telegram</label>
                 <input
                   id="login-code"
-                  className="input tracking-widest text-center text-base"
+                  className="input tracking-[0.35em] text-center text-lg py-2.5"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={6}
@@ -120,143 +257,22 @@ export default function LoginPage() {
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   required
                 />
-                <button className="btn btn-primary whitespace-nowrap" disabled={busy || code.length !== 6}>
-                  Entrar
-                </button>
               </div>
+              <button className="btn btn-primary w-full py-2.5" disabled={busy || code.length !== 6}>
+                {busy ? "Entrando…" : "Entrar con código"}
+              </button>
+              <p className="text-[11px] text-muted text-center pt-1">
+                <button
+                  type="button"
+                  className="font-semibold text-ink hover:text-accent"
+                  onClick={() => setMode("login")}
+                >
+                  Prefiero correo y contraseña
+                </button>
+              </p>
             </form>
           </>
         )}
-
-        {mode === "login" && (
-          <form
-            onSubmit={(e) => { e.preventDefault(); void post("/api/auth/login", { email, password }); }}
-            className="text-left space-y-2.5"
-          >
-            <div>
-              <label className="label" htmlFor="email-login">Correo electrónico</label>
-              <input
-                id="email-login"
-                className="input"
-                type="email"
-                autoComplete="email"
-                placeholder="tu@correo.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="password-login">Contraseña</label>
-              <input
-                id="password-login"
-                className="input"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            <button className="btn btn-primary w-full" disabled={busy || !email || !password}>
-              Iniciar sesión
-            </button>
-            <p className="text-[11px] text-muted text-center">
-              ¿Aún no tienes cuenta?{" "}
-              <button type="button" className="text-accent underline" onClick={() => setMode("register")}>
-                Crear cuenta
-              </button>
-            </p>
-          </form>
-        )}
-
-        {mode === "register" && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void post(
-                "/api/auth/register",
-                { email, password, name },
-                "Tu cuenta fue creada. En Ajustes → Vincular Telegram puedes unirla con tu bot cuando quieras.",
-              );
-            }}
-            className="text-left space-y-2.5"
-          >
-            <div>
-              <label className="label" htmlFor="name-register">Nombre (opcional)</label>
-              <input
-                id="name-register"
-                className="input"
-                autoComplete="name"
-                placeholder="Tu nombre"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="email-register">Correo electrónico</label>
-              <input
-                id="email-register"
-                className="input"
-                type="email"
-                autoComplete="email"
-                placeholder="tu@correo.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="password-register">Contraseña (mínimo 8 caracteres)</label>
-              <input
-                id="password-register"
-                className="input"
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            <button className="btn btn-primary w-full" disabled={busy || !email || password.length < 8}>
-              Crear cuenta y entrar
-            </button>
-            <p className="text-[11px] text-muted text-center">
-              Después podrás vincular tu Telegram en <b>Ajustes → Vincular Telegram</b>, sin perder tus datos.
-            </p>
-            <p className="text-[11px] text-muted text-center">
-              ¿Ya tienes cuenta?{" "}
-              <button type="button" className="text-accent underline" onClick={() => setMode("login")}>
-                Entrar
-              </button>
-            </p>
-          </form>
-        )}
-
-        <details className="mt-4 border-t border-line pt-3 text-left">
-          <summary className="cursor-pointer text-[11px] text-muted">
-            ¿Tienes un código de acceso de respaldo (DEV_LOGIN_CODE)?
-          </summary>
-          <form
-            onSubmit={(e) => { e.preventDefault(); void post("/api/auth/dev", { code: devCode }); }}
-            className="mt-2"
-          >
-            <label className="label">Código de respaldo</label>
-            <div className="flex gap-1.5">
-              <input
-                className="input"
-                type="password"
-                placeholder="Código de acceso"
-                value={devCode}
-                onChange={(e) => setDevCode(e.target.value)}
-              />
-              <button className="btn btn-ghost whitespace-nowrap" disabled={busy || !devCode}>
-                Entrar
-              </button>
-            </div>
-          </form>
-        </details>
       </div>
     </main>
   );

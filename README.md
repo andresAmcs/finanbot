@@ -55,7 +55,6 @@ Completa `.env.local`:
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → API |
 | `APP_SECRET` | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `CRON_SECRET` | Otra cadena aleatoria (Vercel también la genera; defínela tú para probar en local) |
-| `DEV_LOGIN_CODE` | **Opcional** · código de respaldo para entrar en `/login` si no usas `/login` del bot |
 | `GEMINI_API_KEY` | **Opcional** · [aistudio.google.com](https://aistudio.google.com/app/apikey) |
 | `GEMINI_MODEL` | Opcional · por defecto `gemini-3.5-flash-lite` (vigente en capa gratuita; los modelos retirados como `gemini-2.5-flash` se remapean solos) |
 
@@ -68,7 +67,7 @@ npm test
 npm run dev
 ```
 
-Entra en `http://localhost:3000/login` creando una cuenta con correo/contraseña, o con el código que te da `/login` en el bot (o con `DEV_LOGIN_CODE`). Para unir una cuenta de correo con el bot, usa *Ajustes → Vincular Telegram* y `/vincular CODIGO`.
+Entra en `http://localhost:3000/login` creando una cuenta con correo/contraseña, o con el código que te da `/login` en el bot. Para unir una cuenta de correo con el bot, usa *Ajustes → Vincular Telegram* y `/vincular CODIGO`.
 Para que el bot te responda localmente necesitas una URL pública (p. ej. `ngrok http 3000`), configurar `NEXT_PUBLIC_APP_URL` con ella y registrar el webhook:
 
 ```bash

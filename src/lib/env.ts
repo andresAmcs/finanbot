@@ -28,7 +28,6 @@ export const env = {
   cronSecret: () => process.env.CRON_SECRET || "",
   geminiApiKey: () => (process.env.GEMINI_API_KEY || "").trim(),
   geminiModel: () => normalizeGeminiModel(process.env.GEMINI_MODEL),
-  devLoginCode: () => process.env.DEV_LOGIN_CODE || "",
   isConfigured: () =>
     Boolean(
       process.env.NEXT_PUBLIC_SUPABASE_URL &&
