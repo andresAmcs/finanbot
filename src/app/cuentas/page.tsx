@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { useModal } from "@/components/Modal";
 import { formatCOP, todayInBogota, toNumber } from "@/lib/format";
 import { apiFetch, useData } from "@/lib/use-data";
 import type { AccountType } from "@/lib/types";
@@ -16,7 +17,7 @@ const TYPES: Array<{ value: AccountType; label: string }> = [
 
 export default function CuentasPage() {
   const { data, loading, error, refresh } = useData();
-  const [notice, setNotice] = useState("");
+  const modal = useModal();
   const [busy, setBusy] = useState(false);
   const [accForm, setAccForm] = useState({
     name: "",
@@ -24,12 +25,17 @@ export default function CuentasPage() {
     initial_balance: "",
     credit_limit: "",
     due_day: "",
-    color: "#6366f1",
+    color: "#059669",
   });
-  const [transfer, setTransfer] = useState({ from: "", to: "", amount: "", description: "Transferencia entre cuentas" });
+  const [transfer, setTransfer] = useState({
+    from: "",
+    to: "",
+    amount: "",
+    description: "Transferencia entre cuentas",
+  });
 
-  if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
-  if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
+  if (loading && !data) return <AppShell><p className="text-xs text-muted">Cargando…</p></AppShell>;
+  if (error && !data) return <AppShell><p className="text-xs text-negative">{error}</p></AppShell>;
   if (!data) return null;
 
   const { accounts } = data;
@@ -38,7 +44,7 @@ export default function CuentasPage() {
   async function createAccount(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setNotice("");
+    const name = accForm.name;
     try {
       await apiFetch("/api/accounts", "POST", {
         name: accForm.name,
@@ -48,11 +54,15 @@ export default function CuentasPage() {
         credit_limit: accForm.credit_limit ? Number(accForm.credit_limit) : null,
         due_day: accForm.due_day ? Number(accForm.due_day) : null,
       });
-      setAccForm({ name: "", type: "cash", initial_balance: "", credit_limit: "", due_day: "", color: "#6366f1" });
-      setNotice("Cuenta creada");
+      setAccForm({ name: "", type: "cash", initial_balance: "", credit_limit: "", due_day: "", color: "#059669" });
       await refresh();
+      await modal.alert({ title: "Cuenta creada", message: name, tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudo crear la cuenta",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -61,7 +71,6 @@ export default function CuentasPage() {
   async function makeTransfer(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setNotice("");
     try {
       await apiFetch("/api/transactions", "POST", {
         type: "transfer",
@@ -72,10 +81,14 @@ export default function CuentasPage() {
         to_account_id: transfer.to,
       });
       setTransfer({ ...transfer, amount: "" });
-      setNotice("Transferencia registrada");
       await refresh();
+      await modal.alert({ title: "Transferencia registrada", tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudo registrar la transferencia",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -83,45 +96,43 @@ export default function CuentasPage() {
 
   return (
     <AppShell userName={data.user.first_name}>
-      <div className="space-y-5">
-        <div className="flex items-end justify-between">
+      <div className="page">
+        <div className="page-header">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Cuentas</h1>
-            <p className="text-sm text-slate-500">Los saldos se calculan a partir de tus movimientos</p>
+            <h1 className="page-title">Cuentas</h1>
+            <p className="page-subtitle">Los saldos se calculan a partir de tus movimientos</p>
           </div>
           <div className="text-right">
-            <div className="text-xs text-slate-500">Saldo total</div>
-            <div className="text-xl font-bold">{formatCOP(total)}</div>
+            <div className="text-[10px] text-muted uppercase">Saldo total</div>
+            <div className="text-base font-bold text-ink">{formatCOP(total)}</div>
           </div>
         </div>
 
-        {notice && <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{notice}</div>}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {accounts.map((a) => (
-            <div key={a.id} className="card p-4">
+            <div key={a.id} className="card p-3">
               <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: a.color }} />
-                <span className="font-semibold text-sm">{a.name}</span>
-                <span className="ml-auto text-[10px] uppercase tracking-wide text-slate-400">
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: a.color }} />
+                <span className="font-semibold text-xs text-ink">{a.name}</span>
+                <span className="ml-auto text-[9px] uppercase tracking-wide text-faint">
                   {TYPES.find((t) => t.value === a.type)?.label}
                 </span>
               </div>
-              <div className="kpi-value mt-3">{formatCOP(a.balance)}</div>
+              <div className="kpi-value mt-2">{formatCOP(a.balance)}</div>
               {a.type === "credit" && a.credit_limit && (
-                <div className="text-xs text-slate-500 mt-1">
+                <div className="text-[11px] text-muted mt-1">
                   Cupo {formatCOP(a.credit_limit)} · disponible {formatCOP(toNumber(a.credit_limit) + toNumber(a.balance))}
                 </div>
               )}
-              {a.due_day && <div className="text-xs text-slate-400 mt-1">Día de pago: {a.due_day}</div>}
+              {a.due_day && <div className="text-[11px] text-faint mt-0.5">Día de pago: {a.due_day}</div>}
             </div>
           ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <form onSubmit={makeTransfer} className="card p-5 space-y-3">
-            <h2 className="font-semibold text-sm">Transferencia entre cuentas</h2>
-            <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+          <form onSubmit={makeTransfer} className="card p-3 space-y-2.5">
+            <h2 className="section-title">Transferencia entre cuentas</h2>
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="label">Desde</label>
                 <select className="select" required value={transfer.from} onChange={(e) => setTransfer({ ...transfer, from: e.target.value })}>
@@ -137,20 +148,22 @@ export default function CuentasPage() {
                 </select>
               </div>
             </div>
-            <div>
-              <label className="label">Monto (COP)</label>
-              <input className="input" type="number" min="1" required value={transfer.amount} onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Descripción</label>
-              <input className="input" value={transfer.description} onChange={(e) => setTransfer({ ...transfer, description: e.target.value })} />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="label">Monto (COP)</label>
+                <input className="input" type="number" min="1" required value={transfer.amount} onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })} />
+              </div>
+              <div>
+                <label className="label">Descripción</label>
+                <input className="input" value={transfer.description} onChange={(e) => setTransfer({ ...transfer, description: e.target.value })} />
+              </div>
             </div>
             <button className="btn btn-primary" disabled={busy}>Registrar transferencia</button>
           </form>
 
-          <form onSubmit={createAccount} className="card p-5 space-y-3">
-            <h2 className="font-semibold text-sm">Nueva cuenta</h2>
-            <div className="grid grid-cols-2 gap-3">
+          <form onSubmit={createAccount} className="card p-3 space-y-2.5">
+            <h2 className="section-title">Nueva cuenta</h2>
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="label">Nombre</label>
                 <input className="input" required value={accForm.name} onChange={(e) => setAccForm({ ...accForm, name: e.target.value })} placeholder="Ej. Bancolombia" />
@@ -167,7 +180,7 @@ export default function CuentasPage() {
               </div>
               <div>
                 <label className="label">Color</label>
-                <input className="input h-[38px] p-1" type="color" value={accForm.color} onChange={(e) => setAccForm({ ...accForm, color: e.target.value })} />
+                <input className="input h-[34px] p-1" type="color" value={accForm.color} onChange={(e) => setAccForm({ ...accForm, color: e.target.value })} />
               </div>
               {accForm.type === "credit" && (
                 <>

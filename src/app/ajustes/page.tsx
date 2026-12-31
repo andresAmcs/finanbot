@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { useModal } from "@/components/Modal";
 import { apiFetch, useData } from "@/lib/use-data";
 import type { UserSettings } from "@/lib/types";
 
@@ -11,8 +12,8 @@ const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "
 
 export default function AjustesPage() {
   const { data, loading, error, refresh } = useData();
+  const modal = useModal();
   const [settings, setSettings] = useState<UserSettings | null>(null);
-  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [linkState, setLinkState] = useState<{
     isWebAccount: boolean;
@@ -35,9 +36,13 @@ export default function AjustesPage() {
       setLinkState(res);
       if (res.linked) {
         if (linkCode) {
-          setNotice("✅ Telegram vinculado correctamente a tu cuenta web.");
           setLinkCode("");
           void refresh();
+          await modal.alert({
+            title: "Telegram vinculado",
+            message: "Tu cuenta de Telegram quedó vinculada correctamente.",
+            tone: "success",
+          });
         }
         return true;
       }
@@ -49,7 +54,6 @@ export default function AjustesPage() {
 
   useEffect(() => { void checkLink(); }, []);
 
-  // Mientras haya un código pendiente, comprueba automáticamente si el bot confirmó la vinculación.
   useEffect(() => {
     if (!linkCode) return;
     const timer = setInterval(() => { void checkLink(); }, 4000);
@@ -58,19 +62,22 @@ export default function AjustesPage() {
 
   async function startLink() {
     setBusy(true);
-    setNotice("");
     try {
       const res = await apiFetch<{ code: string; expiresInMinutes: number }>("/api/auth/link/start", "POST");
       setLinkCode(res.code);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "No se pudo generar el código");
+      await modal.alert({
+        title: "No se pudo generar el código",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
   }
 
-  if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
-  if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
+  if (loading && !data) return <AppShell><p className="text-xs text-muted">Cargando…</p></AppShell>;
+  if (error && !data) return <AppShell><p className="text-xs text-negative">{error}</p></AppShell>;
   if (!data) return null;
 
   const current: UserSettings = settings || data.user.settings;
@@ -82,14 +89,17 @@ export default function AjustesPage() {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setNotice("");
     try {
       await apiFetch("/api/settings", "PATCH", current);
-      setNotice("Ajustes guardados");
       setSettings(null);
       await refresh();
+      await modal.alert({ title: "Ajustes guardados", tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudieron guardar los ajustes",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -97,12 +107,20 @@ export default function AjustesPage() {
 
   async function triggerJobs() {
     setBusy(true);
-    setNotice("");
     try {
       const res = await apiFetch<{ actions: string[] }>("/api/jobs/trigger", "POST");
-      setNotice(res.actions.length ? `Avisos enviados: ${res.actions.join(", ")}` : "No había avisos pendientes para esta hora.");
+      await modal.alert({
+        title: "Tareas ejecutadas",
+        message: res.actions.length
+          ? `Avisos enviados: ${res.actions.join(", ")}`
+          : "No había avisos pendientes para esta hora.",
+      });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudieron ejecutar las tareas",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -110,18 +128,17 @@ export default function AjustesPage() {
 
   return (
     <AppShell userName={data.user.first_name}>
-      <div className="space-y-5 max-w-3xl">
+      <div className="page max-w-3xl">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Ajustes y notificaciones</h1>
-          <p className="text-sm text-slate-500">Todas las horas se interpretan en America/Bogota (UTC−5)</p>
+          <h1 className="page-title">Ajustes y notificaciones</h1>
+          <p className="page-subtitle">Todas las horas se interpretan en America/Bogota (UTC−5)</p>
         </div>
-        {notice && <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{notice}</div>}
 
-        <form onSubmit={save} className="card p-5 space-y-4">
-          <h2 className="font-semibold text-sm">Notificaciones de Telegram</h2>
+        <form onSubmit={save} className="card p-3 space-y-3">
+          <h2 className="section-title">Notificaciones de Telegram</h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <label className="flex items-center gap-2 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+            <label className="flex items-center gap-2 text-xs text-ink">
               <input type="checkbox" checked={current.notifications_enabled} onChange={(e) => patch({ notifications_enabled: e.target.checked })} />
               Activar notificaciones
             </label>
@@ -129,14 +146,14 @@ export default function AjustesPage() {
               <label className="label">Recordatorio diario</label>
               <input type="time" className="input" value={current.reminder_time} onChange={(e) => patch({ reminder_time: e.target.value })} />
             </div>
-            <label className="flex items-center gap-2 text-sm pb-2">
+            <label className="flex items-center gap-2 text-xs text-ink pb-1.5">
               <input type="checkbox" checked={current.reminder_enabled} onChange={(e) => patch({ reminder_enabled: e.target.checked })} />
               Enviar recordatorio
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end border-t border-slate-100 pt-4">
-            <label className="flex items-center gap-2 text-sm pb-2">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end border-t border-line pt-3">
+            <label className="flex items-center gap-2 text-xs text-ink pb-1.5">
               <input type="checkbox" checked={current.summary_enabled} onChange={(e) => patch({ summary_enabled: e.target.checked })} />
               Enviar resumen
             </label>
@@ -159,7 +176,7 @@ export default function AjustesPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end border-t border-slate-100 pt-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end border-t border-line pt-3">
             <div>
               <label className="label">Avisar al llegar al % del presupuesto</label>
               <input className="input" type="number" min="10" max="200" value={current.budget_alert_pct} onChange={(e) => patch({ budget_alert_pct: Number(e.target.value) })} />
@@ -170,58 +187,61 @@ export default function AjustesPage() {
             </div>
           </div>
 
-          <div className="border-t border-slate-100 pt-4 flex items-center justify-between">
-            <label className="flex items-center gap-2 text-sm">
+          <div className="border-t border-line pt-3 flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs text-ink">
               <input type="checkbox" checked={current.llm_enabled} onChange={(e) => patch({ llm_enabled: e.target.checked })} />
-              Asistente IA (Gemini): preguntas libres, importar audios/fotos/archivos y frases complejas <span className="text-xs text-slate-400">· requiere GEMINI_API_KEY</span>
+              <span>
+                Asistente IA (Gemini): preguntas libres, importar audios/fotos/archivos y frases complejas{" "}
+                <span className="text-[10px] text-faint">· requiere GEMINI_API_KEY</span>
+              </span>
             </label>
             <button className="btn btn-primary" disabled={busy}>Guardar cambios</button>
           </div>
         </form>
 
-        <div className="card p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="card p-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-semibold text-sm">Probar notificaciones ahora</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Ejecuta ahora tus avisos pendientes (solo tu cuenta).</p>
+            <h2 className="section-title">Probar notificaciones ahora</h2>
+            <p className="text-[11px] text-muted mt-0.5">Ejecuta ahora tus avisos pendientes (solo tu cuenta).</p>
           </div>
-          <button onClick={triggerJobs} disabled={busy} className="btn btn-ghost">▶ Ejecutar tareas</button>
+          <button onClick={() => void triggerJobs()} disabled={busy} className="btn btn-ghost">▶ Ejecutar tareas</button>
         </div>
 
-        <div className="card p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="card p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-semibold text-sm">Vincular Telegram</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="section-title">Vincular Telegram</h2>
+              <p className="text-[11px] text-muted mt-0.5">
                 Une esta cuenta con tu bot para registrar por chat y recibir notificaciones. Se fusionan tus datos existentes.
               </p>
             </div>
             {linkState?.linked ? (
-              <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+              <span className="text-[11px] font-semibold text-positive bg-positive-soft border border-line rounded px-2 py-1">
                 ✅ Vinculado {linkState.username ? `@${linkState.username}` : `(ID ${linkState.telegramUserId})`}
               </span>
             ) : linkState && !linkState.isWebAccount ? (
-              <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+              <span className="text-[11px] font-semibold text-warning bg-warning-soft border border-line rounded px-2 py-1">
                 Sesión de Telegram · inicia sesión con correo para vincular
               </span>
             ) : (
-              <button onClick={startLink} disabled={busy} className="btn btn-primary">
+              <button onClick={() => void startLink()} disabled={busy} className="btn btn-primary">
                 {linkCode ? "Generar otro código" : "Generar código"}
               </button>
             )}
           </div>
 
           {linkState && !linkState.isWebAccount && !linkState.linked && (
-            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            <p className="text-[11px] text-warning bg-warning-soft border border-line rounded px-2.5 py-2">
               Estás entrando con un código de Telegram, no con tu cuenta de correo. Cierra sesión en el menú lateral y vuelve a entrar con <b>Entrar</b> (correo y contraseña) para poder vincular tu Telegram.
             </p>
           )}
 
           {linkCode && !linkState?.linked && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm space-y-2">
-              <p>
+            <div className="bg-warning-soft border border-line rounded p-3 text-xs space-y-1.5">
+              <p className="text-ink">
                 1. Abre{" "}
                 {BOT_USERNAME ? (
-                  <a className="text-indigo-600 underline" href={`https://t.me/${BOT_USERNAME}`} target="_blank" rel="noreferrer">
+                  <a className="text-accent underline" href={`https://t.me/${BOT_USERNAME}`} target="_blank" rel="noreferrer">
                     @{BOT_USERNAME}
                   </a>
                 ) : (
@@ -229,17 +249,17 @@ export default function AjustesPage() {
                 )}{" "}
                 y envía:
               </p>
-              <p className="font-mono font-bold text-base">/vincular {linkCode}</p>
-              <p className="text-xs text-slate-600">El código dura 10 minutos y solo sirve una vez.</p>
-              <button onClick={() => { void checkLink(); void refresh(); }} className="btn btn-ghost">
+              <p className="font-mono font-bold text-sm text-ink">/vincular {linkCode}</p>
+              <p className="text-[11px] text-muted">El código dura 10 minutos y solo sirve una vez.</p>
+              <button onClick={() => { void checkLink(); void refresh(); }} className="btn btn-ghost btn-xs">
                 Ya lo envié · Comprobar
               </button>
             </div>
           )}
         </div>
 
-        <div className="card p-5 text-sm text-slate-600 space-y-1">
-          <h2 className="font-semibold text-slate-800 mb-2">Tu chat de Telegram</h2>
+        <div className="card p-3 text-xs text-muted space-y-1">
+          <h2 className="section-title mb-1">Tu chat de Telegram</h2>
           {data.user.chat_id > 0 ? (
             <p>Vinculado como usuario <code>{data.user.id}</code> · chat <code>{data.user.chat_id}</code></p>
           ) : (

@@ -1,33 +1,27 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { ImportModal } from "@/components/ImportModal";
+import { useModal } from "@/components/Modal";
+import { MovementFormModal } from "@/components/MovementFormModal";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "@/lib/format";
 import { apiFetch, useData } from "@/lib/use-data";
-import type { TransactionType } from "@/lib/types";
+import type { TransactionRow } from "@/lib/types";
 
 export default function MovimientosPage() {
   const { data, loading, error, refresh } = useData();
+  const modal = useModal();
   const [month, setMonth] = useState(todayInBogota().slice(0, 7));
   const [typeFilter, setTypeFilter] = useState("all");
   const [catFilter, setCatFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [showForm, setShowForm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState("");
-  const [form, setForm] = useState({
-    type: "expense" as TransactionType,
-    amount: "",
-    description: "",
-    occurred_on: todayInBogota(),
-    account_id: "",
-    to_account_id: "",
-    category_id: "",
-  });
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<TransactionRow | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
-  if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
-  if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
+  if (loading && !data) return <AppShell><p className="text-xs text-muted">Cargando…</p></AppShell>;
+  if (error && !data) return <AppShell><p className="text-xs text-negative">{error}</p></AppShell>;
   if (!data) return null;
 
   const { accounts, categories, transactions } = data;
@@ -38,51 +32,35 @@ export default function MovimientosPage() {
     if (month && !t.occurred_on.startsWith(month)) return false;
     if (typeFilter !== "all" && t.type !== typeFilter) return false;
     if (catFilter !== "all" && t.category_id !== catFilter) return false;
-    if (search && !`${t.description} ${categoryName(t.category_id)} ${accountName(t.account_id)}`.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && !`${t.description} ${categoryName(t.category_id)} ${accountName(t.account_id)}`.toLowerCase().includes(search.toLowerCase())) {
+      return false;
+    }
     return true;
   });
 
-  function openForm() {
-    setForm({
-      type: "expense",
-      amount: "",
-      description: "",
-      occurred_on: todayInBogota(),
-      account_id: accounts[0]?.id || "",
-      to_account_id: accounts[1]?.id || "",
-      category_id: categories.find((c) => c.kind === "expense")?.id || "",
+  const totalFiltered =
+    filtered.filter((t) => t.type === "income").reduce((s, t) => s + toNumber(t.amount), 0) -
+    filtered.filter((t) => t.type === "expense").reduce((s, t) => s + toNumber(t.amount), 0);
+
+  async function remove(tx: TransactionRow) {
+    const confirmed = await modal.confirm({
+      title: "Eliminar movimiento",
+      message: `¿Eliminar "${tx.description}" por ${formatCOP(tx.amount)}? Esta acción no se puede deshacer.`,
+      confirmLabel: "Eliminar",
+      tone: "danger",
     });
-    setFormError("");
-    setShowForm(true);
-  }
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setFormError("");
+    if (!confirmed) return;
     try {
-      await apiFetch("/api/transactions", "POST", {
-        type: form.type,
-        amount: Number(form.amount),
-        description: form.description,
-        occurred_on: form.occurred_on,
-        account_id: form.account_id,
-        to_account_id: form.type === "transfer" ? form.to_account_id : null,
-        category_id: form.type === "transfer" ? null : form.category_id || null,
-      });
-      setShowForm(false);
+      await apiFetch(`/api/transactions?id=${tx.id}`, "DELETE");
       await refresh();
+      await modal.alert({ title: "Movimiento eliminado", message: tx.description, tone: "success" });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Error");
-    } finally {
-      setBusy(false);
+      await modal.alert({
+        title: "No se pudo eliminar",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     }
-  }
-
-  async function remove(id: string) {
-    if (!confirm("¿Eliminar este movimiento?")) return;
-    await apiFetch(`/api/transactions?id=${id}`, "DELETE");
-    await refresh();
   }
 
   function exportCsv() {
@@ -106,26 +84,30 @@ export default function MovimientosPage() {
     URL.revokeObjectURL(url);
   }
 
-  const visibleCategories = categories.filter((c) =>
-    form.type === "transfer" ? false : c.kind === (form.type === "income" ? "income" : "expense"),
-  );
-
   return (
     <AppShell userName={data.user.first_name}>
-      <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="page">
+        <div className="page-header">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Movimientos</h1>
-            <p className="text-sm text-slate-500">{filtered.length} resultados · registrados por chat o por web</p>
+            <h1 className="page-title">Movimientos</h1>
+            <p className="page-subtitle">{filtered.length} resultados · registrados por chat o por web</p>
           </div>
-          <div className="flex gap-2">
-            <Link href="/importar" className="btn btn-ghost">📥 Importar</Link>
+          <div className="flex flex-wrap gap-1.5">
+            <button onClick={() => setImportOpen(true)} className="btn btn-ghost">📥 Importar</button>
             <button onClick={exportCsv} className="btn btn-ghost">⬇ Exportar CSV</button>
-            <button onClick={openForm} className="btn btn-primary">+ Nuevo</button>
+            <button
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+              className="btn btn-primary"
+            >
+              + Nuevo
+            </button>
           </div>
         </div>
 
-        <div className="card p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="card p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           <div>
             <label className="label">Mes</label>
             <input type="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} />
@@ -143,116 +125,108 @@ export default function MovimientosPage() {
             <label className="label">Categoría</label>
             <select className="select" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
               <option value="all">Todas</option>
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
             </select>
           </div>
           <div>
             <label className="label">Buscar</label>
-            <input className="input" placeholder="Descripción, cuenta…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input
+              className="input"
+              placeholder="Descripción, cuenta…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
           </div>
         </div>
 
-        {showForm && (
-          <form onSubmit={submit} className="card p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <div className="col-span-full flex items-center justify-between">
-              <h2 className="font-semibold text-sm">Nuevo movimiento</h2>
-              <button type="button" onClick={() => setShowForm(false)} className="text-slate-400 hover:text-slate-700">✕</button>
-            </div>
-            <div>
-              <label className="label">Tipo</label>
-              <select className="select" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as TransactionType })}>
-                <option value="expense">Gasto</option>
-                <option value="income">Ingreso</option>
-                <option value="transfer">Transferencia</option>
-              </select>
-            </div>
-            <div>
-              <label className="label">Monto (COP)</label>
-              <input className="input" type="number" min="1" step="1" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Fecha</label>
-              <input className="input" type="date" required value={form.occurred_on} onChange={(e) => setForm({ ...form, occurred_on: e.target.value })} />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="label">Descripción</label>
-              <input className="input" required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Ej. Café" />
-            </div>
-            <div>
-              <label className="label">Cuenta {form.type === "transfer" ? "origen" : ""}</label>
-              <select className="select" required value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}>
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </div>
-            {form.type === "transfer" ? (
-              <div>
-                <label className="label">Cuenta destino</label>
-                <select className="select" required value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })}>
-                  {accounts.filter((a) => a.id !== form.account_id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-              </div>
-            ) : (
-              <div>
-                <label className="label">Categoría</label>
-                <select className="select" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
-                  {visibleCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-            )}
-            <div className="col-span-full flex items-center gap-3">
-              <button className="btn btn-primary" disabled={busy}>Guardar</button>
-              {formError && <span className="text-xs text-rose-600">{formError}</span>}
-            </div>
-          </form>
-        )}
-
         <div className="card overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+          <table className="w-full text-xs">
+            <thead className="table-head">
               <tr>
-                <th className="text-left font-semibold px-4 py-3">Fecha</th>
-                <th className="text-left font-semibold px-4 py-3">Descripción</th>
-                <th className="text-left font-semibold px-4 py-3">Categoría</th>
-                <th className="text-left font-semibold px-4 py-3">Cuenta</th>
-                <th className="text-right font-semibold px-4 py-3">Monto</th>
-                <th className="text-left font-semibold px-4 py-3">Origen</th>
-                <th className="px-4 py-3"></th>
+                <th className="text-left font-semibold px-2.5 py-2">Fecha</th>
+                <th className="text-left font-semibold px-2.5 py-2">Descripción</th>
+                <th className="text-left font-semibold px-2.5 py-2">Categoría</th>
+                <th className="text-left font-semibold px-2.5 py-2">Cuenta</th>
+                <th className="text-right font-semibold px-2.5 py-2">Monto</th>
+                <th className="text-left font-semibold px-2.5 py-2">Origen</th>
+                <th className="px-2.5 py-2"></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {filtered.map((t) => (
-                <tr key={t.id} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-2.5 whitespace-nowrap text-slate-600">{formatDateHuman(t.occurred_on)}</td>
-                  <td className="px-4 py-2.5 font-medium">{t.description}</td>
-                  <td className="px-4 py-2.5 text-slate-600">{categoryName(t.category_id)}</td>
-                  <td className="px-4 py-2.5 text-slate-600">
-                    {accountName(t.account_id)}{t.to_account_id ? ` → ${accountName(t.to_account_id)}` : ""}
+                <tr key={t.id} className="hover:bg-elevated/60">
+                  <td className="px-2.5 py-1.5 whitespace-nowrap text-muted">{formatDateHuman(t.occurred_on)}</td>
+                  <td className="px-2.5 py-1.5 font-medium text-ink">{t.description}</td>
+                  <td className="px-2.5 py-1.5 text-muted">{categoryName(t.category_id)}</td>
+                  <td className="px-2.5 py-1.5 text-muted">
+                    {accountName(t.account_id)}
+                    {t.to_account_id ? ` → ${accountName(t.to_account_id)}` : ""}
                   </td>
-                  <td className={`px-4 py-2.5 text-right font-semibold whitespace-nowrap ${t.type === "income" ? "text-emerald-600" : t.type === "transfer" ? "text-slate-500" : ""}`}>
+                  <td
+                    className={`px-2.5 py-1.5 text-right font-semibold whitespace-nowrap ${
+                      t.type === "income" ? "text-positive" : t.type === "transfer" ? "text-muted" : "text-ink"
+                    }`}
+                  >
                     {t.type === "income" ? "+" : t.type === "expense" ? "−" : "⇄"} {formatCOP(t.amount)}
                   </td>
-                  <td className="px-4 py-2.5 text-xs text-slate-400">{t.source}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button onClick={() => remove(t.id)} className="text-xs text-rose-500 hover:underline">Eliminar</button>
+                  <td className="px-2.5 py-1.5 text-[10px] text-faint">{t.source}</td>
+                  <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                    <div className="flex justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditing(t);
+                          setFormOpen(true);
+                        }}
+                        className="btn btn-ghost btn-xs"
+                      >
+                        ✏️ Editar
+                      </button>
+                      <button type="button" onClick={() => void remove(t)} className="btn btn-danger btn-xs">
+                        Eliminar
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
               {filtered.length === 0 && (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">Sin movimientos para estos filtros</td></tr>
+                <tr>
+                  <td colSpan={7} className="px-3 py-6 text-center text-xs text-muted">
+                    Sin movimientos para estos filtros
+                  </td>
+                </tr>
               )}
             </tbody>
-            <tfoot className="bg-slate-50 text-sm font-semibold">
+            <tfoot className="border-t border-line bg-elevated text-xs font-semibold">
               <tr>
-                <td colSpan={4} className="px-4 py-3">Total filtrado</td>
-                <td className="px-4 py-3 text-right">
-                  {formatCOP(filtered.filter((t) => t.type === "income").reduce((s, t) => s + toNumber(t.amount), 0) - filtered.filter((t) => t.type === "expense").reduce((s, t) => s + toNumber(t.amount), 0))}
-                </td>
+                <td colSpan={4} className="px-2.5 py-2 text-muted">Total filtrado</td>
+                <td className="px-2.5 py-2 text-right text-ink">{formatCOP(totalFiltered)}</td>
                 <td colSpan={2}></td>
               </tr>
             </tfoot>
           </table>
         </div>
       </div>
+
+      <MovementFormModal
+        open={formOpen}
+        mode={editing ? "edit" : "create"}
+        transaction={editing}
+        accounts={accounts}
+        categories={categories}
+        onClose={() => {
+          setFormOpen(false);
+          setEditing(null);
+        }}
+        onSaved={refresh}
+      />
+      <ImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={refresh}
+      />
     </AppShell>
   );
 }

@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { useModal } from "@/components/Modal";
 import { formatCOP, formatDateHuman, todayInBogota } from "@/lib/format";
 import { apiFetch, useData } from "@/lib/use-data";
 import type { Frequency } from "@/lib/types";
 
 export default function RecurrentesPage() {
   const { data, loading, error, refresh } = useData();
-  const [notice, setNotice] = useState("");
+  const modal = useModal();
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     name: "",
@@ -21,8 +22,8 @@ export default function RecurrentesPage() {
     confirm_before_posting: true,
   });
 
-  if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
-  if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
+  if (loading && !data) return <AppShell><p className="text-xs text-muted">Cargando…</p></AppShell>;
+  if (error && !data) return <AppShell><p className="text-xs text-negative">{error}</p></AppShell>;
   if (!data) return null;
 
   const { recurring, accounts, categories } = data;
@@ -32,7 +33,7 @@ export default function RecurrentesPage() {
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setNotice("");
+    const name = form.name;
     try {
       await apiFetch("/api/recurring", "POST", {
         name: form.name,
@@ -45,61 +46,90 @@ export default function RecurrentesPage() {
         confirm_before_posting: form.confirm_before_posting,
       });
       setForm({ ...form, name: "", amount: "" });
-      setNotice("Regla recurrente creada");
       await refresh();
+      await modal.alert({ title: "Regla recurrente creada", message: name, tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudo crear la regla",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
   }
 
   async function toggle(id: string, active: boolean) {
-    await apiFetch("/api/recurring", "PATCH", { id, active });
-    await refresh();
+    try {
+      await apiFetch("/api/recurring", "PATCH", { id, active });
+      await refresh();
+    } catch (err) {
+      await modal.alert({
+        title: "No se pudo actualizar la regla",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
+    }
   }
 
-  async function remove(id: string) {
-    if (!confirm("¿Eliminar esta regla recurrente?")) return;
-    await apiFetch(`/api/recurring?id=${id}`, "DELETE");
-    await refresh();
+  async function remove(id: string, name: string) {
+    const confirmed = await modal.confirm({
+      title: "Eliminar regla recurrente",
+      message: `¿Eliminar "${name}"? Esta acción no se puede deshacer.`,
+      confirmLabel: "Eliminar",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    try {
+      await apiFetch(`/api/recurring?id=${id}`, "DELETE");
+      await refresh();
+      await modal.alert({ title: "Regla eliminada", message: name, tone: "success" });
+    } catch (err) {
+      await modal.alert({
+        title: "No se pudo eliminar la regla",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
+    }
   }
 
   const visibleCats = categories.filter((c) => c.kind === form.type);
 
   return (
     <AppShell userName={data.user.first_name}>
-      <div className="space-y-5">
+      <div className="page">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Gastos e ingresos recurrentes</h1>
-          <p className="text-sm text-slate-500">El bot te avisa antes de registrarlos y tú confirmas con un botón</p>
+          <h1 className="page-title">Gastos e ingresos recurrentes</h1>
+          <p className="page-subtitle">El bot te avisa antes de registrarlos y tú confirmas con un botón</p>
         </div>
-        {notice && <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{notice}</div>}
 
-        <div className="card divide-y divide-slate-100">
+        <div className="card divide-y divide-line">
           {recurring.map((r) => (
-            <div key={r.id} className="p-4 flex flex-wrap items-center gap-4">
-              <div className="flex-1 min-w-52">
-                <div className="font-semibold text-sm">{r.name} {r.pending_confirmation && <span className="text-xs text-amber-600">⏳ Pendiente</span>}</div>
-                <div className="text-xs text-slate-500 mt-0.5">
+            <div key={r.id} className="p-3 flex flex-wrap items-center gap-3">
+              <div className="flex-1 min-w-48">
+                <div className="font-semibold text-xs text-ink">
+                  {r.name}{" "}
+                  {r.pending_confirmation && <span className="text-[10px] text-warning">⏳ Pendiente</span>}
+                </div>
+                <div className="text-[11px] text-muted mt-0.5">
                   {categoryName(r.category_id)} · {accountName(r.account_id)} · {r.frequency} · próx. {formatDateHuman(r.next_due)}
                 </div>
               </div>
-              <div className="font-bold text-sm">{formatCOP(r.amount)}</div>
-              <div className="flex items-center gap-2">
-                <button onClick={() => toggle(r.id, !r.active)} className="btn btn-ghost">
+              <div className="font-bold text-xs text-ink">{formatCOP(r.amount)}</div>
+              <div className="flex items-center gap-1.5">
+                <button onClick={() => void toggle(r.id, !r.active)} className="btn btn-ghost btn-xs">
                   {r.active ? "Pausar" : "Activar"}
                 </button>
-                <button onClick={() => remove(r.id)} className="btn btn-danger">Eliminar</button>
+                <button onClick={() => void remove(r.id, r.name)} className="btn btn-danger btn-xs">Eliminar</button>
               </div>
             </div>
           ))}
-          {recurring.length === 0 && <p className="p-6 text-sm text-slate-500">Todavía no tienes reglas recurrentes.</p>}
+          {recurring.length === 0 && <p className="p-4 text-xs text-muted">Todavía no tienes reglas recurrentes.</p>}
         </div>
 
-        <form onSubmit={create} className="card p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <form onSubmit={create} className="card p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           <div className="col-span-full">
-            <h2 className="font-semibold text-sm">Nueva regla</h2>
+            <h2 className="section-title">Nueva regla</h2>
           </div>
           <div>
             <label className="label">Nombre</label>
@@ -143,7 +173,7 @@ export default function RecurrentesPage() {
             <label className="label">Próxima fecha</label>
             <input className="input" type="date" required value={form.next_due} onChange={(e) => setForm({ ...form, next_due: e.target.value })} />
           </div>
-          <div className="col-span-full flex items-center gap-2 text-sm">
+          <div className="col-span-full flex items-center gap-2 text-xs text-ink">
             <input id="confirm" type="checkbox" checked={form.confirm_before_posting} onChange={(e) => setForm({ ...form, confirm_before_posting: e.target.checked })} />
             <label htmlFor="confirm">Preguntar antes de registrar en Telegram (recomendado)</label>
           </div>

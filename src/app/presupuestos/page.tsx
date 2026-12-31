@@ -2,20 +2,21 @@
 
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { useModal } from "@/components/Modal";
 import { formatCOP, monthStart, toNumber, todayInBogota } from "@/lib/format";
 import { apiFetch, useData } from "@/lib/use-data";
 
 export default function PresupuestosPage() {
   const { data, loading, error, refresh } = useData();
+  const modal = useModal();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [globalBudget, setGlobalBudget] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newBudget, setNewBudget] = useState("");
-  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
-  if (loading && !data) return <AppShell><p className="text-sm text-slate-500">Cargando…</p></AppShell>;
-  if (error && !data) return <AppShell><p className="text-sm text-rose-600">{error}</p></AppShell>;
+  if (loading && !data) return <AppShell><p className="text-xs text-muted">Cargando…</p></AppShell>;
+  if (error && !data) return <AppShell><p className="text-xs text-negative">{error}</p></AppShell>;
   if (!data) return null;
 
   const { categories, transactions, user } = data;
@@ -32,15 +33,19 @@ export default function PresupuestosPage() {
   const expenseCats = categories.filter((c) => c.kind === "expense");
   const globalValue = globalBudget ?? String(user.settings.global_budget || "");
 
-  async function saveBudget(id: string) {
+  async function saveBudget(id: string, name: string) {
     const value = Number(drafts[id] ?? 0);
     setBusy(true);
     try {
       await apiFetch("/api/categories", "PATCH", { id, budget_monthly: Math.max(0, value) });
-      setNotice("Presupuesto guardado");
       await refresh();
+      await modal.alert({ title: "Presupuesto guardado", message: name, tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudo guardar",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -50,10 +55,14 @@ export default function PresupuestosPage() {
     setBusy(true);
     try {
       await apiFetch("/api/settings", "PATCH", { global_budget: Math.max(0, Number(globalValue || 0)) });
-      setNotice("Presupuesto global guardado");
       await refresh();
+      await modal.alert({ title: "Presupuesto global guardado", tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudo guardar",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -62,6 +71,7 @@ export default function PresupuestosPage() {
   async function createCategory(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
+    const name = newName;
     try {
       await apiFetch("/api/categories", "POST", {
         name: newName,
@@ -71,10 +81,14 @@ export default function PresupuestosPage() {
       });
       setNewName("");
       setNewBudget("");
-      setNotice("Categoría creada");
       await refresh();
+      await modal.alert({ title: "Categoría creada", message: name, tone: "success" });
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Error");
+      await modal.alert({
+        title: "No se pudo crear la categoría",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
     } finally {
       setBusy(false);
     }
@@ -82,75 +96,78 @@ export default function PresupuestosPage() {
 
   return (
     <AppShell userName={data.user.first_name}>
-      <div className="space-y-5">
+      <div className="page">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Presupuestos</h1>
-          <p className="text-sm text-slate-500">Límites mensuales en COP · el bot te avisará al {user.settings.budget_alert_pct}% y al superarlos</p>
+          <h1 className="page-title">Presupuestos</h1>
+          <p className="page-subtitle">
+            Límites mensuales en COP · el bot te avisará al {user.settings.budget_alert_pct}% y al superarlos
+          </p>
         </div>
 
-        {notice && <div className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{notice}</div>}
-
-        <div className="card p-5 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-56">
+        <div className="card p-3 flex flex-wrap items-end gap-2.5">
+          <div className="flex-1 min-w-48">
             <label className="label">Presupuesto global mensual (0 = sin límite)</label>
             <input className="input" type="number" min="0" value={globalValue} onChange={(e) => setGlobalBudget(e.target.value)} />
           </div>
-          <button onClick={saveGlobal} disabled={busy} className="btn btn-primary">Guardar global</button>
-          <div className="w-full text-xs text-slate-500">
-            Gastado este mes: <strong>{formatCOP(totalExpense)}</strong>
+          <button onClick={() => void saveGlobal()} disabled={busy} className="btn btn-primary">Guardar global</button>
+          <div className="w-full text-[11px] text-muted">
+            Gastado este mes: <strong className="text-ink">{formatCOP(totalExpense)}</strong>
             {toNumber(globalValue) > 0 && ` de ${formatCOP(Number(globalValue))} (${Math.round((totalExpense / Number(globalValue)) * 100)}%)`}
           </div>
         </div>
 
-        <div className="card divide-y divide-slate-100">
+        <div className="card divide-y divide-line">
           {expenseCats.map((c) => {
             const budget = toNumber(c.budget_monthly);
             const used = spent.get(c.id) || 0;
             const pct = budget > 0 ? Math.round((used / budget) * 100) : 0;
             const draft = drafts[c.id] ?? String(budget);
             return (
-              <div key={c.id} className="p-4 flex flex-wrap items-center gap-4">
-                <div className="flex-1 min-w-52">
-                  <div className="flex items-center justify-between text-sm mb-1.5">
-                    <span className="font-medium flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: c.color }} />
+              <div key={c.id} className="p-3 flex flex-wrap items-center gap-3">
+                <div className="flex-1 min-w-48">
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-medium flex items-center gap-1.5 text-ink">
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.color }} />
                       {c.name}
                     </span>
-                    <span className={`text-xs ${budget > 0 && used > budget ? "text-rose-600 font-semibold" : "text-slate-500"}`}>
+                    <span className={`text-[11px] ${budget > 0 && used > budget ? "text-negative font-semibold" : "text-muted"}`}>
                       {formatCOP(used)} {budget > 0 ? `/ ${formatCOP(budget)} (${pct}%)` : "· sin límite"}
                     </span>
                   </div>
                   {budget > 0 && (
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-1.5 rounded-sm bg-elevated overflow-hidden">
                       <div
-                        className={`h-full rounded-full ${used > budget ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-emerald-500"}`}
+                        className={`h-full ${used > budget ? "bg-negative" : pct >= 80 ? "bg-warning" : "bg-positive"}`}
                         style={{ width: `${Math.min(100, pct)}%` }}
                       />
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <input
-                    className="input w-32"
+                    className="input w-28"
                     type="number"
                     min="0"
                     value={draft}
                     onChange={(e) => setDrafts({ ...drafts, [c.id]: e.target.value })}
                     aria-label={`Presupuesto de ${c.name}`}
                   />
-                  <button onClick={() => saveBudget(c.id)} disabled={busy} className="btn btn-ghost">Guardar</button>
+                  <button onClick={() => void saveBudget(c.id, c.name)} disabled={busy} className="btn btn-ghost btn-xs">Guardar</button>
                 </div>
               </div>
             );
           })}
+          {expenseCats.length === 0 && (
+            <p className="p-4 text-xs text-muted">No tienes categorías de gasto todavía.</p>
+          )}
         </div>
 
-        <form onSubmit={createCategory} className="card p-5 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-48">
+        <form onSubmit={createCategory} className="card p-3 flex flex-wrap items-end gap-2.5">
+          <div className="flex-1 min-w-44">
             <label className="label">Nueva categoría de gasto</label>
             <input className="input" required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Ej. Mascotas" />
           </div>
-          <div className="w-40">
+          <div className="w-36">
             <label className="label">Presupuesto mensual</label>
             <input className="input" type="number" min="0" value={newBudget} onChange={(e) => setNewBudget(e.target.value)} />
           </div>

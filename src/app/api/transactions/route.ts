@@ -21,6 +21,7 @@ const UpdateSchema = z.object({
   description: z.string().min(1).max(200).optional(),
   occurred_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   account_id: z.string().uuid().optional(),
+  to_account_id: z.string().uuid().nullable().optional(),
   category_id: z.string().uuid().nullable().optional(),
 });
 

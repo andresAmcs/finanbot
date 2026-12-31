@@ -205,14 +205,46 @@ export async function deleteTransaction(userId: number, txId: string): Promise<v
   await db().rpc("recompute_balances", { p_user_id: userId });
 }
 
+export type TransactionUpdatePatch = Partial<
+  Pick<
+    TransactionRow,
+    "description" | "amount" | "occurred_on" | "account_id" | "to_account_id" | "category_id" | "type"
+  >
+>;
+
 export async function updateTransaction(
   userId: number,
   txId: string,
-  patch: Partial<Pick<TransactionRow, "description" | "amount" | "occurred_on" | "account_id" | "category_id" | "type">>,
+  patch: TransactionUpdatePatch,
 ): Promise<TransactionRow> {
+  const { data: current, error: currentError } = await db()
+    .from("transactions")
+    .select("*")
+    .eq("id", txId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (currentError) throw currentError;
+  if (!current) throw new Error("Movimiento no encontrado");
+
+  const row = current as TransactionRow;
+  const nextType = patch.type ?? row.type;
+  const nextAccountId = patch.account_id ?? row.account_id;
+  const nextToAccountId = patch.to_account_id !== undefined ? patch.to_account_id : row.to_account_id;
+
+  if (nextType === "transfer" && (!nextToAccountId || nextToAccountId === nextAccountId)) {
+    throw new Error("Una transferencia requiere una cuenta destino distinta.");
+  }
+
+  const finalPatch: TransactionUpdatePatch = { ...patch };
+  if (nextType === "transfer") {
+    finalPatch.category_id = null;
+  } else {
+    finalPatch.to_account_id = null;
+  }
+
   const { data, error } = await db()
     .from("transactions")
-    .update(patch)
+    .update(finalPatch)
     .eq("id", txId)
     .eq("user_id", userId)
     .select()

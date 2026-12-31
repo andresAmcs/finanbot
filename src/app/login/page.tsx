@@ -2,14 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useModal } from "@/components/Modal";
+import { ThemeToggle } from "@/components/Theme";
 
 const BOT_USERNAME = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "";
 type Mode = "telegram" | "login" | "register";
 
 export default function LoginPage() {
   const router = useRouter();
+  const modal = useModal();
   const [mode, setMode] = useState<Mode>("telegram");
-  const [error, setError] = useState("");
   const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -17,14 +19,8 @@ export default function LoginPage() {
   const [devCode, setDevCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  function switchMode(next: Mode) {
-    setMode(next);
-    setError("");
-  }
-
-  async function post(url: string, body: Record<string, unknown>, successMsg?: string) {
+  async function post(url: string, body: Record<string, unknown>, successMessage?: string) {
     setBusy(true);
-    setError("");
     try {
       const res = await fetch(url, {
         method: "POST",
@@ -33,45 +29,51 @@ export default function LoginPage() {
       });
       const json = await res.json();
       if (!res.ok || !json.ok) throw new Error(json.error || "No se pudo iniciar sesión");
-      if (successMsg) {
-        alert(successMsg);
+      if (successMessage) {
+        await modal.alert({ title: "Cuenta creada", message: successMessage, tone: "success" });
       }
       router.push("/");
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error de autenticación");
+      await modal.alert({
+        title: "No se pudo iniciar sesión",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
       setBusy(false);
     }
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-4">
-      <div className="card p-8 w-full max-w-md text-center">
-        <div className="text-3xl mb-2">💰</div>
-        <h1 className="text-2xl font-bold mb-1">Mis Finanzas</h1>
-        <p className="text-sm text-slate-500 mb-6">
-          Registra gastos desde Telegram y consulta tus finanzas aquí.
-        </p>
+    <main className="min-h-screen flex items-center justify-center p-3 bg-canvas">
+      <div className="card p-5 w-full max-w-sm">
+        <div className="flex items-start justify-between gap-2 mb-3">
+          <div>
+            <h1 className="page-title">Mis Finanzas</h1>
+            <p className="page-subtitle">Registra gastos desde Telegram y consulta tus finanzas aquí.</p>
+          </div>
+          <ThemeToggle compact />
+        </div>
 
-        <div className="grid grid-cols-3 gap-1.5 mb-5">
+        <div className="grid grid-cols-3 gap-1 mb-3">
           <button
             type="button"
-            className={`btn ${mode === "telegram" ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => switchMode("telegram")}
+            className={`btn btn-xs ${mode === "telegram" ? "btn-primary" : "btn-ghost"}`}
+            onClick={() => setMode("telegram")}
           >
             Telegram
           </button>
           <button
             type="button"
-            className={`btn ${mode === "login" ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => switchMode("login")}
+            className={`btn btn-xs ${mode === "login" ? "btn-primary" : "btn-ghost"}`}
+            onClick={() => setMode("login")}
           >
             Entrar
           </button>
           <button
             type="button"
-            className={`btn ${mode === "register" ? "btn-primary" : "btn-ghost"}`}
-            onClick={() => switchMode("register")}
+            className={`btn btn-xs ${mode === "register" ? "btn-primary" : "btn-ghost"}`}
+            onClick={() => setMode("register")}
           >
             Crear cuenta
           </button>
@@ -79,14 +81,14 @@ export default function LoginPage() {
 
         {mode === "telegram" && (
           <>
-            <div className="text-left text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-4 mb-5 space-y-2">
-              <p className="font-semibold">Cómo entrar con Telegram</p>
+            <div className="text-left text-xs text-muted bg-elevated border border-line rounded p-3 mb-3 space-y-1.5">
+              <p className="font-semibold text-ink">Cómo entrar con Telegram</p>
               <ol className="list-decimal list-inside space-y-1">
                 <li>
                   Envía <code className="font-semibold">/login</code> a{" "}
                   {BOT_USERNAME ? (
                     <a
-                      className="text-indigo-600 underline"
+                      className="text-accent underline"
                       href={`https://t.me/${BOT_USERNAME}`}
                       target="_blank"
                       rel="noreferrer"
@@ -96,20 +98,20 @@ export default function LoginPage() {
                   ) : (
                     "tu bot de Telegram"
                   )}{" "}
-                  (o pulsa <b>🔐 Código para entrar a la web</b> en el menú).
+                  (o pulsa <b>🔐 Código web</b> en Ajustes).
                 </li>
                 <li>Copia el código de 6 dígitos que te responde el bot.</li>
                 <li>Escríbelo abajo para iniciar sesión.</li>
               </ol>
-              <p className="text-xs text-slate-500">El código dura 10 minutos y solo sirve una vez.</p>
+              <p className="text-[11px] text-faint">El código dura 10 minutos y solo sirve una vez.</p>
             </div>
 
             <form onSubmit={(e) => { e.preventDefault(); void post("/api/auth/code", { code }); }} className="text-left">
               <label className="label" htmlFor="login-code">Código de Telegram</label>
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 <input
                   id="login-code"
-                  className="input tracking-widest text-center text-lg"
+                  className="input tracking-widest text-center text-base"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={6}
@@ -129,7 +131,7 @@ export default function LoginPage() {
         {mode === "login" && (
           <form
             onSubmit={(e) => { e.preventDefault(); void post("/api/auth/login", { email, password }); }}
-            className="text-left space-y-3"
+            className="text-left space-y-2.5"
           >
             <div>
               <label className="label" htmlFor="email-login">Correo electrónico</label>
@@ -159,9 +161,9 @@ export default function LoginPage() {
             <button className="btn btn-primary w-full" disabled={busy || !email || !password}>
               Iniciar sesión
             </button>
-            <p className="text-xs text-slate-500 text-center">
+            <p className="text-[11px] text-muted text-center">
               ¿Aún no tienes cuenta?{" "}
-              <button type="button" className="text-indigo-600 underline" onClick={() => switchMode("register")}>
+              <button type="button" className="text-accent underline" onClick={() => setMode("register")}>
                 Crear cuenta
               </button>
             </p>
@@ -172,10 +174,13 @@ export default function LoginPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void post("/api/auth/register", { email, password, name },
-                "Cuenta creada. En Ajustes → Vincular Telegram puedes unirla con tu bot cuando quieras.");
+              void post(
+                "/api/auth/register",
+                { email, password, name },
+                "Tu cuenta fue creada. En Ajustes → Vincular Telegram puedes unirla con tu bot cuando quieras.",
+              );
             }}
-            className="text-left space-y-3"
+            className="text-left space-y-2.5"
           >
             <div>
               <label className="label" htmlFor="name-register">Nombre (opcional)</label>
@@ -217,28 +222,28 @@ export default function LoginPage() {
             <button className="btn btn-primary w-full" disabled={busy || !email || password.length < 8}>
               Crear cuenta y entrar
             </button>
-            <p className="text-xs text-slate-500 text-center">
+            <p className="text-[11px] text-muted text-center">
               Después podrás vincular tu Telegram en <b>Ajustes → Vincular Telegram</b>, sin perder tus datos.
             </p>
-            <p className="text-xs text-slate-500 text-center">
+            <p className="text-[11px] text-muted text-center">
               ¿Ya tienes cuenta?{" "}
-              <button type="button" className="text-indigo-600 underline" onClick={() => switchMode("login")}>
+              <button type="button" className="text-accent underline" onClick={() => setMode("login")}>
                 Entrar
               </button>
             </p>
           </form>
         )}
 
-        <details className="mt-6 border-t border-slate-100 pt-4 text-left">
-          <summary className="cursor-pointer text-xs text-slate-500">
+        <details className="mt-4 border-t border-line pt-3 text-left">
+          <summary className="cursor-pointer text-[11px] text-muted">
             ¿Tienes un código de acceso de respaldo (DEV_LOGIN_CODE)?
           </summary>
           <form
             onSubmit={(e) => { e.preventDefault(); void post("/api/auth/dev", { code: devCode }); }}
-            className="mt-3"
+            className="mt-2"
           >
             <label className="label">Código de respaldo</label>
-            <div className="flex gap-2">
+            <div className="flex gap-1.5">
               <input
                 className="input"
                 type="password"
@@ -252,8 +257,6 @@ export default function LoginPage() {
             </div>
           </form>
         </details>
-
-        {error && <p className="mt-4 text-sm text-rose-600">{error}</p>}
       </div>
     </main>
   );
