@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     console.error("[telegram/webhook]", err);
     const chatId = update.message?.chat.id ?? update.edited_message?.chat.id;
     if (chatId) {
-      await sendMessage(chatId, "⚠️ Ocurrió un error procesando tu mensaje. Revisa los logs o inténtalo de nuevo.").catch(() => undefined);
+      await sendMessage(chatId, "⚠️ Algo salió mal procesando tu mensaje. Inténtalo de nuevo en un momento.").catch(() => undefined);
     }
   }
   return NextResponse.json({ ok: true });

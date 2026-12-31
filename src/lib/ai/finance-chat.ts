@@ -162,17 +162,15 @@ export async function answerFinanceQuestion(
   question: string,
 ): Promise<void> {
   if (!env.geminiApiKey()) {
-    await sendMessage(
-      chatId,
-      "🤖 La IA no está configurada todavía. Agrega <code>GEMINI_API_KEY</code> en las variables de entorno del servidor.",
-    );
+    console.error("[ai/chat] GEMINI_API_KEY no está configurada");
+    await sendMessage(chatId, "🤖 El asistente IA no está disponible en este momento. Inténtalo más tarde.");
     return;
   }
   const settings = mergeSettings(user.settings);
   if (!settings.llm_enabled) {
     await sendMessage(
       chatId,
-      "🤖 La IA está desactivada. Actívala en <b>⚙️ Ajustes → 🤖 IA</b> y vuelve a hacer tu pregunta.",
+      "🤖 El asistente IA está desactivado. Puedes activarlo en <b>⚙️ Ajustes → 🤖 IA</b> y volver a intentarlo.",
       { reply_markup: { inline_keyboard: [[{ text: "⚙️ Ir a Ajustes", callback_data: "menu:ajustes" }]] } },
     );
     return;
@@ -208,17 +206,15 @@ export async function answerFinanceQuestion(
     });
     await sendMessage(chatId, trimForTelegram(answer));
   } catch (err) {
-    console.error("[ai/chat]", err);
-    let message = "⚠️ No pude consultar la IA en este momento. Inténtalo de nuevo en unos minutos.";
-    if (err instanceof GeminiError) {
-      if (err.status === 429) {
-        message = "⚠️ La IA está sin cupo por ahora (límite gratuito). Inténtalo de nuevo en unos minutos.";
-      } else if (err.status === 400 || err.status === 403) {
-        message = "⚠️ La clave de Gemini no es válida o no tiene permisos. Revisa GEMINI_API_KEY en el servidor.";
-      } else if (err.status === 404) {
-        message = "⚠️ El modelo de Gemini configurado no existe. Revisa GEMINI_MODEL en el servidor.";
-      }
-    }
+    // El detalle técnico queda solo en los logs; al usuario se le da un mensaje amigable.
+    console.error(
+      "[ai/chat]",
+      err instanceof GeminiError ? `Gemini ${err.status}: ${err.message}` : err,
+    );
+    const message =
+      err instanceof GeminiError && err.status === 429
+        ? "🤖 Estoy recibiendo muchas consultas ahora mismo. Inténtalo de nuevo en un minuto."
+        : "🤖 No pude responder tu pregunta en este momento. Inténtalo de nuevo en un rato.";
     await sendMessage(chatId, message);
   }
 }

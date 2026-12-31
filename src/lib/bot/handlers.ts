@@ -236,7 +236,7 @@ async function handlePromptReply(
     await replyTo(chatId, view.text, view.keyboard, promptMessageId);
   } catch (err) {
     console.error("[ajustes] No se pudo guardar:", err);
-    await sendMessage(chatId, `No pude guardar el cambio: ${errorMessage(err)}`);
+    await sendMessage(chatId, "No pude guardar el cambio en este momento. Inténtalo de nuevo en un rato.");
   }
 }
 
@@ -513,7 +513,7 @@ async function handleCommand(
         );
       } catch (err) {
         console.error("[vincular]", err);
-        await sendMessage(chatId, `No pude vincular: ${errorMessage(err)}`).catch((sendErr) => {
+        await sendMessage(chatId, "No pude vincular la cuenta en este momento. Inténtalo de nuevo en un rato.").catch((sendErr) => {
           console.error("[vincular] No se pudo avisar al usuario", sendErr);
         });
       }

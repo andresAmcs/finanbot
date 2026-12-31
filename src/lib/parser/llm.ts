@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { geminiGenerate } from "../ai/gemini";
 import { env } from "../env";
 import { addDays, isValidDate, todayInBogota } from "../format";
 import type { AccountRow, CategoryRow } from "../types";
@@ -51,21 +52,19 @@ Ejemplos:
 
 Mensaje del usuario: ${text}`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiModel())}:generateContent?key=${apiKey}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0 },
-    }),
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) return null;
-  const payload = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const raw = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+  let raw: string;
+  try {
+    raw = await geminiGenerate({
+      prompt,
+      temperature: 0,
+      maxOutputTokens: 700,
+      timeoutMs: 12_000,
+      responseMimeType: "application/json",
+    });
+  } catch (err) {
+    console.warn("[parser/llm] Gemini no disponible:", err instanceof Error ? err.message : err);
+    return null;
+  }
   if (!raw) return null;
 
   try {

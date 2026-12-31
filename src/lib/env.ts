@@ -6,6 +6,18 @@ function required(name: string): string {
   return value;
 }
 
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+/** Limpia espacios/comillas/prefijo "models/" que suelen colarse al pegar el modelo. */
+export function normalizeGeminiModel(raw: string | undefined): string {
+  const value = (raw || "")
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/^models\//, "")
+    .trim();
+  return value || DEFAULT_GEMINI_MODEL;
+}
+
 export const env = {
   botToken: () => required("TELEGRAM_BOT_TOKEN"),
   webhookSecret: () => required("TELEGRAM_WEBHOOK_SECRET"),
@@ -14,8 +26,8 @@ export const env = {
   serviceRoleKey: () => required("SUPABASE_SERVICE_ROLE_KEY"),
   appSecret: () => required("APP_SECRET"),
   cronSecret: () => process.env.CRON_SECRET || "",
-  geminiApiKey: () => process.env.GEMINI_API_KEY || "",
-  geminiModel: () => process.env.GEMINI_MODEL || "gemini-2.5-flash",
+  geminiApiKey: () => (process.env.GEMINI_API_KEY || "").trim(),
+  geminiModel: () => normalizeGeminiModel(process.env.GEMINI_MODEL),
   devLoginCode: () => process.env.DEV_LOGIN_CODE || "",
   isConfigured: () =>
     Boolean(

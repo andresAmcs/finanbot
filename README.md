@@ -55,6 +55,7 @@ Completa `.env.local`:
 | `CRON_SECRET` | Otra cadena aleatoria (Vercel también la genera; defínela tú para probar en local) |
 | `DEV_LOGIN_CODE` | **Opcional** · código de respaldo para entrar en `/login` si no usas `/login` del bot |
 | `GEMINI_API_KEY` | **Opcional** · [aistudio.google.com](https://aistudio.google.com/app/apikey) |
+| `GEMINI_MODEL` | Opcional · por defecto `gemini-3.5-flash-lite` (vigente en capa gratuita; los modelos retirados como `gemini-2.5-flash` se remapean solos) |
 
 ### 4. Probar en local
 
