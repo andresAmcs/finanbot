@@ -128,7 +128,7 @@ export default function AjustesPage() {
 
   return (
     <AppShell userName={data.user.first_name}>
-      <div className="page max-w-3xl">
+      <div className="page">
         <div>
           <h1 className="page-title">Ajustes y notificaciones</h1>
           <p className="page-subtitle">Todas las horas se interpretan en America/Bogota (UTC−5)</p>
