@@ -9,6 +9,7 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 - **Notificaciones**: confirmación al registrar, recordatorio diario de registrar gastos, resumen diario/semanal, alertas de presupuesto (80% y exceso), recordatorios de pagos recurrentes (con botón Sí/No) y aviso de pago de tarjeta de crédito.
 - **Parser híbrido**: reglas locales sin coste para la mayoría de frases + Gemini opcional (capa gratuita) para lenguaje libre.
 - **Asistente IA**: con `GEMINI_API_KEY` y la IA activada, puedes preguntar libremente sobre tus finanzas desde Telegram (ej. «¿en qué gasté más este mes?», «¿cómo voy con mi presupuesto?») y responde con tus datos reales.
+- **Importar con confirmación**: envía al bot una **nota de voz**, una **foto** de tu cuaderno o un **Excel (.xlsx)/CSV**, o sube el archivo/foto en la web (`/importar`). Gemini extrae los movimientos, ves una vista previa con totales y advertencias, y nada se guarda hasta pulsar **Confirmar** (o **Cancelar**).
 - **App web** con **registro normal (correo + contraseña)** y también acceso con **código de un solo uso** desde `/login` del bot (sin widget de Telegram): dashboard con gráficos, tabla de movimientos con filtros y CSV, presupuestos por categoría, cuentas y transferencias, reglas recurrentes y ajustes de notificaciones.
 - **Vinculación posterior con Telegram**: entra con correo/contraseña, genera un código en *Ajustes → Vincular Telegram* y envía `/vincular CODIGO` al bot; la fusión de cuentas, categorías, movimientos y recurrentes ocurre en una sola transacción de Postgres (sin estados parciales ni código gastado si falla). El bot solo atiende chats privados y los intentos de acceso/vinculación tienen límite persistente.
 - **Zona horaria** `America/Bogota` y formato COP en todos los mensajes.
@@ -30,7 +31,7 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 ### 2. Crear el proyecto en Supabase
 
 1. Crea un proyecto gratuito en [supabase.com](https://supabase.com) (región cercana, p. ej. *South America (São Paulo)*).
-2. En **SQL Editor**, pega y ejecuta en orden [`001_init.sql`](supabase/migrations/001_init.sql), [`002_login_codes.sql`](supabase/migrations/002_login_codes.sql) (códigos de acceso), [`003_web_accounts.sql`](supabase/migrations/003_web_accounts.sql) (cuentas de correo/contraseña) y [`004_link_atomic.sql`](supabase/migrations/004_link_atomic.sql) (vinculación atómica y límite de intentos persistente). Si ya ejecutaste las anteriores, basta con `004_link_atomic.sql` y el bloque final de `GRANT ALL ... TO service_role`.
+2. En **SQL Editor**, pega y ejecuta en orden [`001_init.sql`](supabase/migrations/001_init.sql), [`002_login_codes.sql`](supabase/migrations/002_login_codes.sql) (códigos de acceso), [`003_web_accounts.sql`](supabase/migrations/003_web_accounts.sql) (cuentas de correo/contraseña), [`004_link_atomic.sql`](supabase/migrations/004_link_atomic.sql) (vinculación atómica y límite de intentos persistente) y [`005_import_batches.sql`](supabase/migrations/005_import_batches.sql) (lotes de importación pendientes y confirmación atómica). Si ya ejecutaste las anteriores, basta con `005_import_batches.sql` y el bloque final de `GRANT ALL ... TO service_role`.
 3. Copia las dos credenciales:
    - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`: está en **Project Settings → General** (arriba, `https://<project-ref>.supabase.co`) o pulsando el botón **Connect** en la cabecera del proyecto.
    - **Secret key** → `SUPABASE_SERVICE_ROLE_KEY`: en **Project Settings → API Keys**, dentro de **Secret keys** (empieza por `sb_secret_...`; si ves una *legacy* `service_role` JWT, también sirve). Nunca la pongas en variables `NEXT_PUBLIC_` ni la compartas. La *Publishable key* **no** sirve para este proyecto.
@@ -98,6 +99,16 @@ curl -X POST https://TU-APP.vercel.app/api/telegram/set-webhook \
 
 Con la IA activada puedes escribir preguntas libres en el chat, por ejemplo «¿en qué gasté más este mes?», «¿cómo voy con mi presupuesto?» o «¿cuánto llevo gastado en comida?». El bot arma un contexto con tus cuentas, presupuestos, recurrentes y movimientos recientes y se lo envía a Gemini; los mensajes que parecen un movimiento (`café 3.500 nequi`) se siguen registrando con las reglas locales (Gemini solo apoya cuando las reglas no están seguras). Sin `GEMINI_API_KEY` o con la IA desactivada, el bot responde con las opciones disponibles. El consumo en la capa gratuita es bajo porque solo se llama cuando escribes una consulta.
 
+### 7. Importar desde Excel/CSV, fotos o notas de voz
+
+Requiere la IA activada (`GEMINI_API_KEY` + ajuste 🤖 IA) y la migración `005_import_batches.sql` ejecutada.
+
+- **Telegram:** envía una nota de voz, una foto de tu cuaderno o un documento `.xlsx`/`.csv` (también acepta `.tsv`/`.txt`). El bot descarga el archivo, Gemini extrae los movimientos y responde con una vista previa (cantidad, totales, detalle y advertencias) y botones **✅ Confirmar** / **❌ Cancelar**. Hasta que confirmas no se guarda nada; al confirmar se insertan todos los movimientos en una sola transacción y se recalculan saldos.
+- **Web:** entra en **Importar** (`/importar`), sube un `.xlsx`, `.csv` o una foto, revisa la vista previa y confirma o cancela. También enlaza a *Movimientos*.
+- **Flexibilidad:** Gemini detecta columnas y formatos variables; los movimientos se normalizan a `fecha | tipo | monto | descripción | categoría | cuenta`, mapeando a tus cuentas/categorías existentes (si no coinciden, usa la categoría/cuenta por defecto y lo marca con ⚠️).
+- **Límites:** Telegram permite descargar archivos de hasta 20 MB; en la web el máximo es 4 MB (las fotos grandes se comprimen en el navegador). El formato antiguo `.xls` no está soportado: guárdalo como `.xlsx` o `.csv`.
+- **Privacidad:** el archivo/imagen/audio se envía a Gemini solo cuando tienes la IA activada. Los lotes pendientes se guardan en `import_batches` (no se insertan movimientos hasta confirmar).
+
 ---
 
 ## Comandos del bot
@@ -105,7 +116,7 @@ Con la IA activada puedes escribir preguntas libres en el chat, por ejemplo «¿
 | Comando | Qué hace |
 | --- | --- |
 | `/start` | Vincula tu cuenta y crea cuentas/categorías iniciales |
-| `/ayuda` | Ejemplos de lenguaje natural |
+| `/ayuda` | Ejemplos de lenguaje natural, preguntas IA e importación |
 | `/resumen [YYYY-MM]` | Ingresos, gastos, balance y desglose del mes |
 | `/cuentas` | Saldos de todas tus cuentas |
 | `/presupuestos` | Estado de los presupuestos del mes |

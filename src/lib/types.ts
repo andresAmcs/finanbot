@@ -92,6 +92,42 @@ export interface RecurringRuleRow {
   created_at: string;
 }
 
+export type ImportSource = "telegram_audio" | "telegram_photo" | "telegram_file" | "web_file" | "web_photo";
+
+export interface ImportItem {
+  type: "expense" | "income";
+  amount: number;
+  description: string;
+  occurred_on: string; // YYYY-MM-DD
+  category_id: string | null;
+  category_name: string;
+  account_id: string;
+  account_name: string;
+  confidence?: number;
+  warning?: string | null;
+}
+
+export interface ImportSummary {
+  count: number;
+  incomeCount: number;
+  incomeTotal: number;
+  expenseCount: number;
+  expenseTotal: number;
+  warnings: number;
+}
+
+export interface ImportBatchRow {
+  id: string;
+  user_id: number;
+  source: ImportSource;
+  filename: string | null;
+  status: "pending" | "confirmed" | "cancelled";
+  items: ImportItem[];
+  summary: ImportSummary | Record<string, unknown>;
+  created_at: string;
+  resolved_at: string | null;
+}
+
 export interface ParsedTransaction {
   type: TransactionType;
   amount: number;

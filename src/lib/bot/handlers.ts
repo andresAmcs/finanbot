@@ -1,5 +1,6 @@
 import { answerFinanceQuestion, isFinanceQuestion } from "../ai/finance-chat";
 import { mergeSettings } from "../defaults";
+import { handleImportCallback, handleImportMedia } from "../imports/telegram";
 import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { advanceDue, runJobs } from "../jobs/run";
@@ -413,6 +414,8 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
           "• <code>¿en qué gasté más este mes?</code>",
           "• <code>¿cómo voy con mi presupuesto?</code>",
           "",
+          "Importar con IA: envíame una <b>nota de voz</b>, una <b>foto</b> de tu cuaderno o un archivo <b>Excel (.xlsx)/CSV</b>. Te muestro lo extraído y tú confirmas antes de guardar.",
+          "",
           "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /ajustes · /login",
           "",
           "Tras registrar puedes cambiar la categoría o la cuenta, o deshacer con los botones.",
@@ -665,6 +668,11 @@ async function handleCallback(
     }
   }
 
+  // Importaciones pendientes: confirmar o cancelar lote.
+  if (parts[0] === "import" && (parts[1] === "confirm" || parts[1] === "cancel")) {
+    return handleImportCallback(userId, chatId, messageId, callbackQueryId, parts[1], parts[2] || "");
+  }
+
   // Confirmación de recurrentes: reclamamos la regla de forma atómica para que
   // un doble tap simultáneo no registre el mismo movimiento dos veces.
   if (parts[0] === "rec" && (parts[1] === "yes" || parts[1] === "no")) {
@@ -793,18 +801,22 @@ async function handleCallback(
 export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   const msg = update.message || update.edited_message;
   // Bot personal: ignorar grupos para no mezclar datos ni notificaciones entre usuarios.
-  if (msg?.from && !msg.from.is_bot && msg.chat.type === "private" && (msg.text || msg.caption)) {
+  if (msg?.from && !msg.from.is_bot && msg.chat.type === "private") {
     const user = await ensureTelegramUser(msg.from.id, msg.chat.id, msg.from.username, msg.from.first_name);
-    const text = (msg.text || msg.caption || "").trim();
-    const promptField = msg.reply_to_message?.text ? detectPromptField(msg.reply_to_message.text) : null;
-    if (promptField && msg.reply_to_message) {
-      await handlePromptReply(user, msg.chat.id, promptField, text, msg.reply_to_message.message_id);
-    } else if (text.startsWith("/")) {
-      const [rawCmd, ...rest] = text.split(/\s+/);
-      const cmd = rawCmd.split("@")[0].slice(1).toLowerCase();
-      await handleCommand(user, msg.chat.id, cmd, rest.join(" ").trim(), msg.message_id);
-    } else {
-      await handleNaturalText(user, msg.chat.id, text);
+    if (msg.voice || msg.audio || msg.photo || msg.document) {
+      await handleImportMedia(user, msg.chat.id, msg);
+    } else if (msg.text || msg.caption) {
+      const text = (msg.text || msg.caption || "").trim();
+      const promptField = msg.reply_to_message?.text ? detectPromptField(msg.reply_to_message.text) : null;
+      if (promptField && msg.reply_to_message) {
+        await handlePromptReply(user, msg.chat.id, promptField, text, msg.reply_to_message.message_id);
+      } else if (text.startsWith("/")) {
+        const [rawCmd, ...rest] = text.split(/\s+/);
+        const cmd = rawCmd.split("@")[0].slice(1).toLowerCase();
+        await handleCommand(user, msg.chat.id, cmd, rest.join(" ").trim(), msg.message_id);
+      } else {
+        await handleNaturalText(user, msg.chat.id, text);
+      }
     }
   }
 

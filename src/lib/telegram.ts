@@ -10,6 +10,39 @@ export interface TelegramUser {
   language_code?: string;
 }
 
+export interface TelegramPhotoSize {
+  file_id: string;
+  file_unique_id?: string;
+  width: number;
+  height: number;
+  file_size?: number;
+}
+
+export interface TelegramDocument {
+  file_id: string;
+  file_unique_id?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
+export interface TelegramVoice {
+  file_id: string;
+  file_unique_id?: string;
+  mime_type?: string;
+  file_size?: number;
+  duration?: number;
+}
+
+export interface TelegramAudio {
+  file_id: string;
+  file_unique_id?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+  duration?: number;
+}
+
 export interface TelegramMessage {
   message_id: number;
   date: number;
@@ -17,6 +50,11 @@ export interface TelegramMessage {
   from?: TelegramUser;
   text?: string;
   caption?: string;
+  photo?: TelegramPhotoSize[];
+  document?: TelegramDocument;
+  voice?: TelegramVoice;
+  audio?: TelegramAudio;
+  media_group_id?: string;
   reply_to_message?: TelegramMessage;
 }
 
@@ -83,6 +121,21 @@ export async function sendMessage(
   });
 }
 
+/** Envía un mensaje y devuelve su message_id (para editarlo luego con el resultado). */
+export async function sendMessageGetId(
+  chatId: number,
+  text: string,
+  options: SendMessageOptions = {},
+): Promise<number> {
+  const result = await telegramApi<{ message_id: number }>("sendMessage", {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    ...options,
+  });
+  return result.message_id;
+}
+
 /** Mensaje en negrita seguro (escape HTML) */
 export function bold(text: string): string {
   return `<b>${escapeHtml(text)}</b>`;
@@ -98,6 +151,15 @@ export async function answerCallbackQuery(
     // El ID de callback expira rápido (~10s) o puede ser inválido; no debe tumbar el handler.
     console.warn("[telegram] answerCallbackQuery ignorado:", err instanceof Error ? err.message : err);
   }
+}
+
+/** Descarga un archivo de Telegram (fotos, documentos, notas de voz) por su file_id. */
+export async function downloadTelegramFile(fileId: string): Promise<{ buffer: Buffer; filePath: string }> {
+  const file = await telegramApi<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
+  if (!file.file_path) throw new Error("Telegram no devolvió la ruta del archivo");
+  const res = await fetch(`https://api.telegram.org/file/bot${env.botToken()}/${file.file_path}`);
+  if (!res.ok) throw new Error(`No se pudo descargar el archivo de Telegram (HTTP ${res.status})`);
+  return { buffer: Buffer.from(await res.arrayBuffer()), filePath: file.file_path };
 }
 
 /** Indicador "escribiendo…" en el chat (no falla si Telegram lo rechaza). */

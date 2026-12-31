@@ -10,6 +10,12 @@ export class GeminiError extends Error {
   }
 }
 
+export interface GeminiInlineData {
+  mimeType: string;
+  /** Contenido en base64 (sin prefijo data:). */
+  data: string;
+}
+
 export interface GeminiGenerateInput {
   prompt: string;
   system?: string;
@@ -17,6 +23,7 @@ export interface GeminiGenerateInput {
   maxOutputTokens?: number;
   timeoutMs?: number;
   responseMimeType?: string;
+  attachments?: GeminiInlineData[];
 }
 
 // Modelos retirados -> reemplazo recomendado por Google (capa gratuita).
@@ -44,8 +51,14 @@ export async function geminiGenerate(input: GeminiGenerateInput): Promise<string
   const apiKey = env.geminiApiKey();
   if (!apiKey) throw new GeminiError("Falta configurar GEMINI_API_KEY", 0);
 
+  const parts = [
+    ...(input.attachments ?? []).map((attachment) => ({
+      inline_data: { mime_type: attachment.mimeType, data: attachment.data },
+    })),
+    { text: input.prompt },
+  ];
   const body: Record<string, unknown> = {
-    contents: [{ role: "user", parts: [{ text: input.prompt }] }],
+    contents: [{ role: "user", parts }],
     generationConfig: {
       temperature: input.temperature ?? 0.4,
       maxOutputTokens: input.maxOutputTokens ?? 1024,

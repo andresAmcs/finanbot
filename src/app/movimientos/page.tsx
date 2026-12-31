@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "@/lib/format";
@@ -118,6 +119,7 @@ export default function MovimientosPage() {
             <p className="text-sm text-slate-500">{filtered.length} resultados · registrados por chat o por web</p>
           </div>
           <div className="flex gap-2">
+            <Link href="/importar" className="btn btn-ghost">📥 Importar</Link>
             <button onClick={exportCsv} className="btn btn-ghost">⬇ Exportar CSV</button>
             <button onClick={openForm} className="btn btn-primary">+ Nuevo</button>
           </div>
