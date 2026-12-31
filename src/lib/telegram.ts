@@ -100,6 +100,15 @@ export async function answerCallbackQuery(
   }
 }
 
+/** Indicador "escribiendo…" en el chat (no falla si Telegram lo rechaza). */
+export async function sendChatAction(chatId: number, action = "typing"): Promise<void> {
+  try {
+    await telegramApi("sendChatAction", { chat_id: chatId, action });
+  } catch (err) {
+    console.warn("[telegram] sendChatAction ignorado:", err instanceof Error ? err.message : err);
+  }
+}
+
 export async function editMessageText(
   chatId: number,
   messageId: number,

@@ -173,7 +173,7 @@ export default function AjustesPage() {
           <div className="border-t border-slate-100 pt-4 flex items-center justify-between">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={current.llm_enabled} onChange={(e) => patch({ llm_enabled: e.target.checked })} />
-              Usar IA (Gemini) para frases libres <span className="text-xs text-slate-400">· requiere GEMINI_API_KEY</span>
+              Asistente IA (Gemini): preguntas libres y frases complejas <span className="text-xs text-slate-400">· requiere GEMINI_API_KEY</span>
             </label>
             <button className="btn btn-primary" disabled={busy}>Guardar cambios</button>
           </div>

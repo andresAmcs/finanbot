@@ -8,6 +8,7 @@ Gestor de finanzas personal en pesos colombianos con **registro por lenguaje nat
 - **Confirmación inmediata** con botones para cambiar categoría, cambiar cuenta o deshacer.
 - **Notificaciones**: confirmación al registrar, recordatorio diario de registrar gastos, resumen diario/semanal, alertas de presupuesto (80% y exceso), recordatorios de pagos recurrentes (con botón Sí/No) y aviso de pago de tarjeta de crédito.
 - **Parser híbrido**: reglas locales sin coste para la mayoría de frases + Gemini opcional (capa gratuita) para lenguaje libre.
+- **Asistente IA**: con `GEMINI_API_KEY` y la IA activada, puedes preguntar libremente sobre tus finanzas desde Telegram (ej. «¿en qué gasté más este mes?», «¿cómo voy con mi presupuesto?») y responde con tus datos reales.
 - **App web** con **registro normal (correo + contraseña)** y también acceso con **código de un solo uso** desde `/login` del bot (sin widget de Telegram): dashboard con gráficos, tabla de movimientos con filtros y CSV, presupuestos por categoría, cuentas y transferencias, reglas recurrentes y ajustes de notificaciones.
 - **Vinculación posterior con Telegram**: entra con correo/contraseña, genera un código en *Ajustes → Vincular Telegram* y envía `/vincular CODIGO` al bot; la fusión de cuentas, categorías, movimientos y recurrentes ocurre en una sola transacción de Postgres (sin estados parciales ni código gastado si falla). El bot solo atiende chats privados y los intentos de acceso/vinculación tienen límite persistente.
 - **Zona horaria** `America/Bogota` y formato COP en todos los mensajes.
@@ -88,9 +89,13 @@ curl -X POST https://TU-APP.vercel.app/api/telegram/set-webhook \
 
 5. Envía `/start` a tu bot y prueba `/login`; con el código de 6 dígitos entra en `https://TU-APP.vercel.app/login`.
 
-### 6. (Opcional) Activar IA para frases libres
+### 6. (Opcional) Activar IA (Gemini) para preguntas y frases libres
 
-Añade `GEMINI_API_KEY` en Vercel y activa la opción en `/ajustes` o en la app web. El bot seguirá usando reglas locales primero y solo llamará a Gemini cuando no esté seguro, por lo que el consumo en la capa gratuita es mínimo.
+1. Consigue una clave gratuita en [Google AI Studio](https://aistudio.google.com/apikey).
+2. Añade `GEMINI_API_KEY` en Vercel (y en `.env.local` si pruebas en local) y haz redeploy.
+3. Activa la IA en **⚙️ Ajustes → 🤖 IA** (Telegram) o en la app web → Ajustes.
+
+Con la IA activada puedes escribir preguntas libres en el chat, por ejemplo «¿en qué gasté más este mes?», «¿cómo voy con mi presupuesto?» o «¿cuánto llevo gastado en comida?». El bot arma un contexto con tus cuentas, presupuestos, recurrentes y movimientos recientes y se lo envía a Gemini; los mensajes que parecen un movimiento (`café 3.500 nequi`) se siguen registrando con las reglas locales (Gemini solo apoya cuando las reglas no están seguras). Sin `GEMINI_API_KEY` o con la IA desactivada, el bot responde con las opciones disponibles. El consumo en la capa gratuita es bajo porque solo se llama cuando escribes una consulta.
 
 ---
 

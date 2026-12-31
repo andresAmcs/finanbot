@@ -1,3 +1,4 @@
+import { answerFinanceQuestion, isFinanceQuestion } from "../ai/finance-chat";
 import { mergeSettings } from "../defaults";
 import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
@@ -408,6 +409,10 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
           "• <code>recibí nómina 4.200.000</code>",
           "• <code>transferí 50.000 de efectivo a nequi</code>",
           "",
+          "Preguntas con IA (actívala en ⚙️ Ajustes → 🤖 IA):",
+          "• <code>¿en qué gasté más este mes?</code>",
+          "• <code>¿cómo voy con mi presupuesto?</code>",
+          "",
           "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /ajustes · /login",
           "",
           "Tras registrar puedes cambiar la categoría o la cuenta, o deshacer con los botones.",
@@ -530,6 +535,12 @@ async function handleCommand(
 }
 
 async function handleNaturalText(user: UserRow, chatId: number, text: string): Promise<void> {
+  // Preguntas libres sobre finanzas -> asistente Gemini (no se intentan registrar como gasto).
+  if (isFinanceQuestion(text)) {
+    await answerFinanceQuestion(user, chatId, text);
+    return;
+  }
+
   const [accounts, categories] = await Promise.all([getAccounts(user.id), getCategories(user.id)]);
   const parsed = await parseNaturalLanguage(text, {
     accounts,
