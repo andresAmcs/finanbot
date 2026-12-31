@@ -23,6 +23,7 @@ export interface AlertOptions {
   message?: ReactNode;
   buttonLabel?: string;
   tone?: ModalTone;
+  icon?: ReactNode;
 }
 
 export interface ConfirmOptions {
@@ -31,6 +32,7 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: ModalTone;
+  icon?: ReactNode;
 }
 
 interface PendingModal {
@@ -41,6 +43,7 @@ interface PendingModal {
   cancelLabel?: string;
   buttonLabel?: string;
   tone?: ModalTone;
+  icon?: ReactNode;
   resolve: (value: boolean) => void;
 }
 
@@ -105,7 +108,9 @@ export function ModalProvider({ children }: { children: ReactNode }) {
           <div className="modal-panel w-full max-w-sm p-4" role="dialog" aria-modal="true" aria-label={pending.title}>
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2 min-w-0">
-                {pending.tone === "success" ? (
+                {pending.icon ? (
+                  pending.icon
+                ) : pending.tone === "success" ? (
                   <CheckCircleIcon className="h-4 w-4 shrink-0 mt-0.5 text-positive" />
                 ) : pending.tone === "danger" ? (
                   <ExclamationTriangleIcon className="h-4 w-4 shrink-0 mt-0.5 text-negative" />

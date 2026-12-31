@@ -1,3 +1,4 @@
+import { purgeExpiredBackups } from "../backup";
 import { env } from "../env";
 import { formatDateHuman, formatCOP, monthStart, timeInBogota, todayInBogota, toNumber, weekdayInBogota } from "../format";
 import { mergeSettings } from "../defaults";
@@ -244,6 +245,8 @@ async function updateRuleAfterPosting(rule: RecurringRuleRow, nextDue: string, p
 /** Ejecuta todas las tareas programadas para todos los usuarios (llamado por /api/cron/run). */
 export async function runJobs(now: Date = new Date(), onlyUserIds?: number[]): Promise<JobResult[]> {
   if (!env.isConfigured()) return [];
+  // A las 24 horas se eliminan los backups de "Limpiar todo" ya vencidos.
+  await purgeExpiredBackups(now);
   const { db } = await import("../supabase");
   const { data: users, error } = await db().from("users").select("*");
   if (error) throw error;

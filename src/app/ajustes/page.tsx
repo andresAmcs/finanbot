@@ -1,6 +1,13 @@
 "use client";
 
-import { CheckCircleIcon, PlayIcon } from "@heroicons/react/24/outline";
+import {
+  ArrowPathIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  PlayIcon,
+  ShieldExclamationIcon,
+  TrashIcon,
+} from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
@@ -10,6 +17,27 @@ import type { UserSettings } from "@/lib/types";
 const BOT_USERNAME = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "";
 
 const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+interface BackupInfo {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  restoredAt: string | null;
+  counts: {
+    accounts: number;
+    categories: number;
+    transactions: number;
+    recurringRules: number;
+  };
+}
+
+function formatDateTime(iso: string): string {
+  return new Intl.DateTimeFormat("es-CO", {
+    timeZone: "America/Bogota",
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(iso));
+}
 
 export default function AjustesPage() {
   const { data, loading, error, refresh } = useData();
@@ -24,6 +52,16 @@ export default function AjustesPage() {
     email?: string;
   } | null>(null);
   const [linkCode, setLinkCode] = useState("");
+  const [backup, setBackup] = useState<BackupInfo | null>(null);
+
+  async function loadBackup() {
+    try {
+      const res = await apiFetch<{ backup: BackupInfo | null }>("/api/backup", "GET");
+      setBackup(res.backup);
+    } catch {
+      // Si falla la consulta se conserva el estado actual; el botón Limpiar todo sigue disponible.
+    }
+  }
 
   async function checkLink(): Promise<boolean> {
     try {
@@ -53,7 +91,10 @@ export default function AjustesPage() {
     return false;
   }
 
-  useEffect(() => { void checkLink(); }, []);
+  useEffect(() => {
+    void checkLink();
+    void loadBackup();
+  }, []);
 
   useEffect(() => {
     if (!linkCode) return;
@@ -119,6 +160,79 @@ export default function AjustesPage() {
     } catch (err) {
       await modal.alert({
         title: "No se pudieron ejecutar las tareas",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearAll() {
+    const confirmed = await modal.confirm({
+      title: "¿Limpiar todos los datos?",
+      message:
+        "Esta acción eliminará todos tus movimientos, cuentas, categorías, presupuestos y recurrentes, y dejará tus finanzas en 0 con los valores por defecto.\n\nSe guardará un backup durante 24 horas. Después de 24 horas el backup se eliminará automáticamente y la eliminación será irreversible.",
+      confirmLabel: "Sí, limpiar todo",
+      cancelLabel: "Cancelar",
+      tone: "danger",
+      icon: <ShieldExclamationIcon className="h-5 w-5 shrink-0 mt-0.5 text-negative" />,
+    });
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ backup: { id: string; expiresAt: string } }>("/api/backup/clear", "POST");
+      setSettings(null);
+      await refresh();
+      await loadBackup();
+      await modal.alert({
+        title: "Datos eliminados",
+        message: `Tus finanzas quedaron en 0 con las cuentas y categorías por defecto.\n\nSe creó un backup disponible hasta el ${formatDateTime(res.backup.expiresAt)}. A las 24 horas se eliminará automáticamente y ya no se podrá recuperar.`,
+        tone: "success",
+      });
+    } catch (err) {
+      await modal.alert({
+        title: "No se pudieron limpiar los datos",
+        message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
+        tone: "danger",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreBackup() {
+    if (!backup) return;
+    const confirmed = await modal.confirm({
+      title: "Restaurar backup",
+      message: `Se reemplazarán tus datos actuales por el backup del ${formatDateTime(backup.createdAt)} (${backup.counts.transactions} movimientos, ${backup.counts.accounts} cuentas).\n\nDisponible hasta ${formatDateTime(backup.expiresAt)}. ¿Quieres restaurar?`,
+      confirmLabel: "Restaurar backup",
+      tone: "danger",
+      icon: <ArrowPathIcon className="h-5 w-5 shrink-0 mt-0.5 text-warning" />,
+    });
+    if (!confirmed) return;
+
+    setBusy(true);
+    const backupId = backup.id;
+    try {
+      const res = await apiFetch<{ restored: { accounts: number; transactions: number; recurringRules: number } }>(
+        "/api/backup/restore",
+        "POST",
+        { id: backupId },
+      );
+      setSettings(null);
+      await refresh();
+      await loadBackup();
+      await modal.alert({
+        title: "Backup restaurado",
+        message: `Se restauraron ${res.restored.transactions} movimientos, ${res.restored.accounts} cuentas y ${res.restored.recurringRules} reglas recurrentes.`,
+        tone: "success",
+      });
+    } catch (err) {
+      await loadBackup();
+      await modal.alert({
+        title: "No se pudo restaurar el backup",
         message: err instanceof Error ? err.message : "Inténtalo de nuevo.",
         tone: "danger",
       });
@@ -259,6 +373,58 @@ export default function AjustesPage() {
               <button onClick={() => { void checkLink(); void refresh(); }} className="btn btn-ghost btn-xs">
                 Ya lo envié · Comprobar
               </button>
+            </div>
+          )}
+        </div>
+
+        <div className="card p-3 border-negative space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="section-title flex items-center gap-1.5 text-negative">
+                <ShieldExclamationIcon className="h-4 w-4" />
+                Limpiar datos
+              </h2>
+              <p className="text-[11px] text-muted mt-0.5 max-w-2xl">
+                Elimina todos los movimientos, cuentas, categorías, presupuestos y recurrentes, y deja tus finanzas en 0 con los valores por defecto. Se guarda un backup durante 24 horas.
+              </p>
+            </div>
+            <button onClick={() => void clearAll()} disabled={busy} className="btn btn-danger">
+              <TrashIcon className="h-3.5 w-3.5" />
+              Limpiar todo
+            </button>
+          </div>
+
+          {backup && (
+            <div
+              className={`rounded border border-line p-2.5 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                backup.restoredAt ? "bg-positive-soft" : "bg-warning-soft"
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {backup.restoredAt ? (
+                  <CheckCircleIcon className="h-4 w-4 shrink-0 text-positive mt-0.5" />
+                ) : (
+                  <ClockIcon className="h-4 w-4 shrink-0 text-warning mt-0.5" />
+                )}
+                <div>
+                  <p className="font-semibold text-ink">
+                    {backup.restoredAt ? "Backup restaurado" : "Backup disponible"}
+                  </p>
+                  <p className="text-muted">
+                    Creado {formatDateTime(backup.createdAt)} · vence {formatDateTime(backup.expiresAt)} ·{" "}
+                    {backup.counts.transactions} movimientos · {backup.counts.accounts} cuentas
+                  </p>
+                  <p className="text-faint">
+                    A las 24 horas el backup se elimina automáticamente y ya no se puede restaurar.
+                  </p>
+                </div>
+              </div>
+              {!backup.restoredAt && (
+                <button onClick={() => void restoreBackup()} disabled={busy} className="btn btn-primary btn-xs">
+                  <ArrowPathIcon className="h-3 w-3" />
+                  Restaurar backup
+                </button>
+              )}
             </div>
           )}
         </div>
