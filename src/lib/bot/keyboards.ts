@@ -24,6 +24,7 @@ export function txActions(shortTxId: string): InlineButton[][] {
       { text: "💳 Cuenta", callback_data: `tx:acc:${shortTxId}` },
       { text: "↩️ Deshacer", callback_data: `tx:undo:${shortTxId}` },
     ],
+    [{ text: "🔁 Hacer recurrente", callback_data: `tx:recurring:${shortTxId}` }],
   ];
 }
 

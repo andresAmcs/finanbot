@@ -107,6 +107,14 @@ export async function clearFinanceData(userId: number): Promise<ClearFinanceResu
   if (result.status !== "ok" || !result.backup_id || !result.expires_at) {
     throw new Error("No se pudieron limpiar los datos");
   }
+
+  // Tras limpiar todo, la puesta a punto vuelve a estar disponible y se descartan borradores.
+  await Promise.all([
+    db().from("user_onboarding").delete().eq("user_id", userId).then(() => undefined, () => undefined),
+    db().from("pending_transactions").delete().eq("user_id", userId).then(() => undefined, () => undefined),
+    db().from("pending_recurring").delete().eq("user_id", userId).then(() => undefined, () => undefined),
+  ]);
+
   return { backupId: result.backup_id, expiresAt: result.expires_at };
 }
 

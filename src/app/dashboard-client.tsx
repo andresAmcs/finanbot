@@ -3,7 +3,9 @@
 import { ArrowsRightLeftIcon, PlusIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { CategoryPie, DailyBars } from "@/components/Charts";
+import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { formatCOP, formatDateHuman, toNumber } from "@/lib/format";
+import type { OnboardingState } from "@/lib/onboarding";
 import type { MonthlySnapshot } from "@/lib/repo";
 import type { AccountRow, CategoryRow, TransactionRow } from "@/lib/types";
 
@@ -14,9 +16,10 @@ interface Props {
   transactions: TransactionRow[];
   snapshot: MonthlySnapshot;
   globalBudget: number;
+  onboarding: OnboardingState;
 }
 
-export function DashboardClient({ userName, accounts, categories, transactions, snapshot, globalBudget }: Props) {
+export function DashboardClient({ userName, accounts, categories, transactions, snapshot, globalBudget, onboarding }: Props) {
   const totalBalance = accounts.reduce((sum, a) => sum + toNumber(a.balance), 0);
   const budgeted = categories.filter((c) => c.kind === "expense" && toNumber(c.budget_monthly) > 0);
   const spentByCat = new Map(snapshot.byCategory.map((c) => [c.name, c.amount]));
@@ -33,6 +36,8 @@ export function DashboardClient({ userName, accounts, categories, transactions, 
           Nuevo movimiento
         </Link>
       </div>
+
+      <OnboardingChecklist initial={onboarding} accounts={accounts} categories={categories} />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <div className="card p-3">

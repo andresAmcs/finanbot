@@ -1,6 +1,7 @@
 import { purgeExpiredBackups } from "../backup";
 import { env } from "../env";
 import { purgeExpiredPendingMovements } from "../pending";
+import { purgeExpiredPendingRecurring } from "../recurring";
 import { formatDateHuman, formatCOP, monthStart, timeInBogota, todayInBogota, toNumber, weekdayInBogota } from "../format";
 import { mergeSettings } from "../defaults";
 import {
@@ -248,7 +249,7 @@ export async function runJobs(now: Date = new Date(), onlyUserIds?: number[]): P
   if (!env.isConfigured()) return [];
   // A las 24 horas se eliminan los backups de "Limpiar todo" ya vencidos;
   // también se limpian las aclaraciones de gasto/ingreso que expiraron.
-  await Promise.all([purgeExpiredBackups(now), purgeExpiredPendingMovements(now)]);
+  await Promise.all([purgeExpiredBackups(now), purgeExpiredPendingMovements(now), purgeExpiredPendingRecurring(now)]);
   const { db } = await import("../supabase");
   const { data: users, error } = await db().from("users").select("*");
   if (error) throw error;

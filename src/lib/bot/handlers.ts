@@ -16,6 +16,8 @@ import {
   releasePendingMovement,
   type PendingMovement,
 } from "../pending";
+import { createPendingRecurring } from "../recurring";
+import { detectRecurringIntent } from "../recurring-intent";
 import {
   createTransaction,
   deleteTransaction,
@@ -33,6 +35,15 @@ import { expandId, shortId } from "../shortid";
 import { answerCallbackQuery, bold, editMessageText, sendMessage, type InlineButton, type TelegramUpdate } from "../telegram";
 import type { AccountRow, CategoryRow, TransactionRow, UserRow, UserSettings } from "../types";
 import { budgetKeyboard, mainMenu, reminderKeyboard, settingsMenu, summaryKeyboard, txActions } from "./keyboards";
+import {
+  buildOnboardingView,
+  handleOnboardingCallback,
+  handleOnboardingPromptReply,
+  handleRecurringDraftCallback,
+  isOnboardingPrompt,
+  recurringDraftPreviewText,
+  sendConvertToRecurringPrompt,
+} from "./onboarding";
 
 const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
@@ -444,13 +455,21 @@ async function handleCommand(
   messageId: number,
 ): Promise<void> {
   switch (cmd) {
-    case "start":
-      await sendMessage(
-        chatId,
-        `¡Hola, ${user.first_name}! 👋\n\nRegistra un gasto escribiendo, por ejemplo:\n<code>café 3.500 nequi</code>\n\nUsa los botones o /ayuda para ver las opciones.`,
-        { reply_markup: { inline_keyboard: mainMenu() } },
-      );
+    case "start": {
+      const view = await buildOnboardingView(user.id);
+      if (!view.state.allDone && !view.state.dismissed) {
+        await sendMessage(chatId, `¡Hola, ${user.first_name}! 👋\n\n${view.text}`, {
+          reply_markup: { inline_keyboard: view.keyboard },
+        });
+      } else {
+        await sendMessage(
+          chatId,
+          `¡Hola, ${user.first_name}! 👋\n\nRegistra un gasto escribiendo, por ejemplo:\n<code>café 3.500 nequi</code>\n\nUsa los botones o /ayuda para ver las opciones.`,
+          { reply_markup: { inline_keyboard: mainMenu() } },
+        );
+      }
       return;
+    }
     case "ayuda":
     case "help":
       return handleSection(user, chatId, "ayuda");
@@ -554,6 +573,41 @@ async function handleNaturalText(user: UserRow, chatId: number, text: string): P
   }
 
   const [accounts, categories] = await Promise.all([getAccounts(user.id), getCategories(user.id)]);
+
+  // Frases con intención recurrente: "arriendo 1.200.000 cada mes el día 5".
+  const intent = detectRecurringIntent(text, accounts, categories, todayInBogota());
+  if (intent) {
+    try {
+      const draft = await createPendingRecurring({
+        userId: user.id,
+        name: intent.name,
+        type: intent.type,
+        amount: intent.amount,
+        account_id: intent.accountId,
+        category_id: intent.categoryId,
+        frequency: intent.frequency,
+        day_of_month: intent.dayOfMonth,
+        next_due: intent.nextDue,
+        confirm_before_posting: true,
+      });
+      const token = shortId(draft.id);
+      await sendMessage(chatId, recurringDraftPreviewText(intent), {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "✅ Crear recurrente", callback_data: `recnl:yes:${token}` },
+              { text: "❌ Cancelar", callback_data: `recnl:no:${token}` },
+            ],
+          ],
+        },
+      });
+      return;
+    } catch (err) {
+      // Si falla el borrador (p. ej. falta migración 008), seguir con el registro normal.
+      console.error("[recurring-intent] No se pudo guardar el borrador:", err);
+    }
+  }
+
   const parsed = await parseNaturalLanguage(text, {
     accounts,
     categories,
@@ -662,6 +716,14 @@ async function handleCallback(
     return handleSection(user, chatId, parts[1], messageId);
   }
 
+  if (parts[0] === "onb") {
+    return handleOnboardingCallback(user, chatId, messageId, callbackQueryId, parts);
+  }
+
+  if (parts[0] === "recnl" && (parts[1] === "yes" || parts[1] === "no")) {
+    return handleRecurringDraftCallback(userId, chatId, messageId, callbackQueryId, parts[1], parts[2] || "");
+  }
+
   // Aclaración de tipo (gasto vs ingreso) para movimientos ambiguos.
   if (parts[0] === "clarify" && (parts[1] === "expense" || parts[1] === "income" || parts[1] === "cancel")) {
     const pendingId = expandId(parts[2] || "");
@@ -748,6 +810,15 @@ async function handleCallback(
       await deleteTransaction(userId, txId);
       await answerCallbackQuery(callbackQueryId, "Movimiento eliminado");
       await editMessageText(chatId, messageId, `↩️ Movimiento eliminado: ${bold(tx.description)} · ${formatCOP(tx.amount)}`);
+      return;
+    }
+
+    if (parts[1] === "recurring") {
+      if (tx.type === "transfer") {
+        return answerCallbackQuery(callbackQueryId, "Las transferencias no se pueden hacer recurrentes");
+      }
+      await answerCallbackQuery(callbackQueryId, "");
+      await sendConvertToRecurringPrompt(chatId, tx);
       return;
     }
 
@@ -931,15 +1002,20 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
       await handleImportMedia(user, msg.chat.id, msg);
     } else if (msg.text || msg.caption) {
       const text = (msg.text || msg.caption || "").trim();
-      const promptField = msg.reply_to_message?.text ? detectPromptField(msg.reply_to_message.text) : null;
-      if (promptField && msg.reply_to_message) {
-        await handlePromptReply(user, msg.chat.id, promptField, text, msg.reply_to_message.message_id);
-      } else if (text.startsWith("/")) {
-        const [rawCmd, ...rest] = text.split(/\s+/);
-        const cmd = rawCmd.split("@")[0].slice(1).toLowerCase();
-        await handleCommand(user, msg.chat.id, cmd, rest.join(" ").trim(), msg.message_id);
+      const replyToText = msg.reply_to_message?.text || "";
+      if (replyToText && isOnboardingPrompt(replyToText)) {
+        await handleOnboardingPromptReply(user, msg.chat.id, replyToText, text);
       } else {
-        await handleNaturalText(user, msg.chat.id, text);
+        const promptField = msg.reply_to_message?.text ? detectPromptField(msg.reply_to_message.text) : null;
+        if (promptField && msg.reply_to_message) {
+          await handlePromptReply(user, msg.chat.id, promptField, text, msg.reply_to_message.message_id);
+        } else if (text.startsWith("/")) {
+          const [rawCmd, ...rest] = text.split(/\s+/);
+          const cmd = rawCmd.split("@")[0].slice(1).toLowerCase();
+          await handleCommand(user, msg.chat.id, cmd, rest.join(" ").trim(), msg.message_id);
+        } else {
+          await handleNaturalText(user, msg.chat.id, text);
+        }
       }
     }
   }

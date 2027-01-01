@@ -1,9 +1,10 @@
 "use client";
 
-import { ClockIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, ClockIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
+import { RecurringTemplatesModal } from "@/components/RecurringTemplatesModal";
 import { formatCOP, formatDateHuman, todayInBogota } from "@/lib/format";
 import { apiFetch, useData } from "@/lib/use-data";
 import type { Frequency } from "@/lib/types";
@@ -12,6 +13,7 @@ export default function RecurrentesPage() {
   const { data, loading, error, refresh } = useData();
   const modal = useModal();
   const [busy, setBusy] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [form, setForm] = useState({
     name: "",
     type: "expense" as "expense" | "income",
@@ -99,9 +101,15 @@ export default function RecurrentesPage() {
   return (
     <AppShell userName={data.user.first_name}>
       <div className="page">
-        <div>
-          <h1 className="page-title">Gastos e ingresos recurrentes</h1>
-          <p className="page-subtitle">El bot te avisa antes de registrarlos y tú confirmas con un botón</p>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Gastos e ingresos recurrentes</h1>
+            <p className="page-subtitle">El bot te avisa antes de registrarlos y tú confirmas con un botón</p>
+          </div>
+          <button type="button" onClick={() => setTemplatesOpen(true)} className="btn btn-primary">
+            <ArrowPathIcon className="h-3.5 w-3.5" />
+            Plantillas rápidas
+          </button>
         </div>
 
         <div className="card divide-y divide-line">
@@ -188,6 +196,14 @@ export default function RecurrentesPage() {
           </div>
         </form>
       </div>
+
+      <RecurringTemplatesModal
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        accounts={accounts}
+        categories={categories}
+        onCreated={refresh}
+      />
     </AppShell>
   );
 }

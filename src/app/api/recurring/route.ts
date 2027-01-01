@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { apiError, isErrorResponse, requireApiUser } from "@/lib/api";
+import { createRecurringRule } from "@/lib/recurring";
 import { getRecurringRules } from "@/lib/repo";
 import { db } from "@/lib/supabase";
-import { addDays, todayInBogota } from "@/lib/format";
-import type { Frequency } from "@/lib/types";
 
 const CreateSchema = z.object({
   name: z.string().min(1).max(100),
@@ -17,13 +16,6 @@ const CreateSchema = z.object({
   next_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   confirm_before_posting: z.boolean().optional(),
 });
-
-function defaultNextDue(frequency: Frequency): string {
-  const today = todayInBogota();
-  if (frequency === "weekly") return addDays(today, 7);
-  if (frequency === "biweekly") return addDays(today, 14);
-  return addDays(today, 30);
-}
 
 const UpdateSchema = z.object({
   id: z.string().uuid(),
@@ -49,18 +41,17 @@ export async function POST(request: Request) {
   if (isErrorResponse(auth)) return auth;
   try {
     const data = CreateSchema.parse(await request.json());
-    const { data: rule, error } = await db()
-      .from("recurring_rules")
-      .insert({
-        ...data,
-        user_id: auth,
-        category_id: data.category_id ?? null,
-        next_due: data.next_due ?? defaultNextDue(data.frequency),
-        confirm_before_posting: data.confirm_before_posting ?? true,
-      })
-      .select()
-      .single();
-    if (error) throw error;
+    const rule = await createRecurringRule(auth, {
+      name: data.name,
+      type: data.type,
+      amount: data.amount,
+      accountId: data.account_id,
+      categoryId: data.category_id ?? null,
+      frequency: data.frequency,
+      dayOfMonth: data.day_of_month ?? null,
+      nextDue: data.next_due,
+      confirmBeforePosting: data.confirm_before_posting ?? true,
+    });
     return NextResponse.json({ ok: true, recurring: rule });
   } catch (err) {
     return apiError(err);

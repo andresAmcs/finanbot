@@ -1,5 +1,6 @@
 import { AppShell } from "@/components/AppShell";
 import { todayInBogota } from "@/lib/format";
+import { getOnboardingState } from "@/lib/onboarding";
 import { requirePageUser } from "@/lib/page-auth";
 import { getAccounts, getCategories, getMonthlySnapshot, getTransactions } from "@/lib/repo";
 import { DashboardClient } from "./dashboard-client";
@@ -8,10 +9,11 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const user = await requirePageUser();
-  const [accounts, categories, transactions] = await Promise.all([
+  const [accounts, categories, transactions, onboarding] = await Promise.all([
     getAccounts(user.id),
     getCategories(user.id),
     getTransactions(user.id),
+    getOnboardingState(user.id),
   ]);
   const month = todayInBogota().slice(0, 7);
   const snapshot = await getMonthlySnapshot(user.id, month, categories, transactions);
@@ -25,6 +27,7 @@ export default async function DashboardPage() {
         transactions={transactions.slice(0, 8)}
         snapshot={snapshot}
         globalBudget={user.settings.global_budget}
+        onboarding={onboarding}
       />
     </AppShell>
   );
