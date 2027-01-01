@@ -2,10 +2,34 @@ import { z } from "zod";
 import { geminiGenerate } from "../ai/gemini";
 import { isValidDate, todayInBogota } from "../format";
 import { matchAccount, matchKeyword, normalizeText } from "../parser/rules";
+import { nextDueFor } from "../recurring";
 import { getAccounts, getCategories } from "../repo";
-import type { AccountRow, CategoryRow, ImportItem, ImportSummary } from "../types";
+import type { AccountRow, CategoryRow, Frequency, ImportItem, ImportSummary } from "../types";
 
 const MAX_ITEMS = 250;
+
+export interface RecurringImportItem {
+  type: "expense" | "income";
+  name: string;
+  amount: number;
+  day_of_month: number;
+  frequency: Frequency;
+  next_due: string;
+  category_id: string | null;
+  category_name: string;
+  account_id: string;
+  account_name: string;
+  warning: string | null;
+}
+
+const RECURRING_HINT_RE =
+  /\b(recurrente|recurrentes|recurrencia|gasto fijo|gastos fijos|pago fijo|pagos fijos|se paga|se pagan|cada mes|mensual|mensuales|mensualidad|todos los meses|al mes|mes a mes)\b/;
+
+/** Detecta si el usuario pidió guardar el contenido como gastos/ingresos recurrentes. */
+export function isRecurringRequest(hint?: string | null): boolean {
+  if (!hint) return false;
+  return RECURRING_HINT_RE.test(normalizeText(hint));
+}
 
 export class ImportExtractionError extends Error {
   userMessage: string;
@@ -242,6 +266,7 @@ export async function extractImportItems(input: ImportExtractionInput): Promise<
     "- description: texto corto y claro en español (máximo 80 caracteres). Si la descripción original es larga, resúmela.",
     "- category y account deben ser el nombre EXACTO de una de las listas, o null si no se puede determinar.",
     "- warning: nota breve en español solo si hay algo dudoso (fecha faltante, monto ilegible, moneda distinta, categoría/cuenta ambigua); si no, null.",
+    "- OBEDECE las instrucciones del usuario (contexto adicional) por encima de lo que muestre la fuente: si pide ignorar fechas, excluir secciones, cambiar montos o filtrar conceptos, hazlo exactamente.",
     "- Si un renglón está tachado, borroso o claramente ilegible, omitelo o márcalo con warning y no inventes el monto.",
     "- Si la fuente no contiene ningún movimiento financiero claro, devuelve {\"items\":[]}.",
     "",
@@ -250,7 +275,11 @@ export async function extractImportItems(input: ImportExtractionInput): Promise<
   ].join("\n");
 
   const promptParts: string[] = ["Extrae los movimientos de esta fuente y devuelve el JSON solicitado."];
-  if (input.hint) promptParts.push(`Contexto adicional del usuario: ${input.hint.slice(0, 500)}`);
+  if (input.hint) {
+    promptParts.push(
+      `Instrucciones del usuario (OBLIGATORIAS, respétalas aunque contradigan lo que muestra la fuente):\n${input.hint.slice(0, 800)}`,
+    );
+  }
   if (input.kind === "text") {
     promptParts.push(`Archivo: ${input.filename || "datos"}\n---\n${input.text}\n---`);
   }
@@ -270,4 +299,186 @@ export async function extractImportItems(input: ImportExtractionInput): Promise<
 
   const rawItems = parsePayload(raw);
   return normalizeItems(rawItems, categories, accounts, today);
+}
+
+const RawRecurringItemSchema = z.object({
+  type: z.string().optional().nullable(),
+  amount: z.union([z.number(), z.string()]),
+  name: z.string().optional().nullable(),
+  description: z.string().optional().nullable(),
+  day_of_month: z.union([z.number(), z.string()]).optional().nullable(),
+  frequency: z.string().optional().nullable(),
+  category: z.string().optional().nullable(),
+  account: z.string().optional().nullable(),
+  warning: z.string().optional().nullable(),
+});
+
+const RawRecurringPayloadSchema = z.object({
+  items: z.array(RawRecurringItemSchema),
+});
+
+type RawRecurringItem = z.infer<typeof RawRecurringItemSchema>;
+
+function parseRawJson(text: string): unknown {
+  const cleaned = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        // se maneja abajo
+      }
+    }
+    throw new ImportExtractionError(
+      "No pude interpretar el contenido extraído. Inténtalo de nuevo o prueba con un archivo más claro.",
+    );
+  }
+}
+
+function parseDayOfMonth(value: number | string | null | undefined): number {
+  const n = typeof value === "number" ? value : Number(String(value || "").replace(/[^\d]/g, ""));
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(28, Math.max(1, Math.round(n)));
+}
+
+function parseFrequency(value: string | null | undefined): Frequency {
+  const norm = normalizeText(value || "");
+  if (/\b(semanal|cada semana|semanas?)\b/.test(norm)) return "weekly";
+  if (/\b(quincenal|cada quincena|quincenas?)\b/.test(norm)) return "biweekly";
+  if (/\b(anual|anuales|cada ano|al ano)\b/.test(norm)) return "yearly";
+  return "monthly";
+}
+
+function normalizeRecurringItems(
+  rawItems: RawRecurringItem[],
+  categories: CategoryRow[],
+  accounts: AccountRow[],
+  today: string,
+): RecurringImportItem[] {
+  if (!accounts.length) {
+    throw new ImportExtractionError("No tienes cuentas configuradas para asignar los recurrentes.");
+  }
+  const items: RecurringImportItem[] = [];
+  for (const raw of rawItems.slice(0, MAX_ITEMS)) {
+    const type = raw.type === "income" ? "income" : raw.type === "expense" ? "expense" : "expense";
+    const amount = parseAmount(raw.amount);
+    if (amount === null || amount > 1_000_000_000_000) continue;
+    const name = (raw.name || raw.description || "").replace(/\s+/g, " ").trim().slice(0, 100) || "Recurrente";
+    const warnings: string[] = [];
+    if (raw.warning && raw.warning.trim()) warnings.push(raw.warning.trim().slice(0, 140));
+
+    const day = parseDayOfMonth(raw.day_of_month);
+    const frequency = parseFrequency(raw.frequency);
+    const categoryResult = resolveCategory(raw.category, name, type, categories);
+    if (!categoryResult.exact) {
+      warnings.push(
+        `Categoría "${(raw.category || "").slice(0, 40)}" no encontrada; se usó "${categoryResult.category?.name || "Sin categoría"}"`,
+      );
+    }
+    const accountResult = resolveAccount(raw.account, name, accounts);
+    if (!accountResult.exact) {
+      warnings.push(
+        `Cuenta "${(raw.account || "").slice(0, 40)}" no encontrada; se usó "${accountResult.account?.name || "Cuenta"}"`,
+      );
+    }
+
+    items.push({
+      type,
+      name,
+      amount: Math.round(amount * 100) / 100,
+      day_of_month: day,
+      frequency,
+      next_due: nextDueFor(frequency, frequency === "monthly" ? day : null, today),
+      category_id: categoryResult.category?.id ?? null,
+      category_name: categoryResult.category?.name ?? "Sin categoría",
+      account_id: accountResult.account!.id,
+      account_name: accountResult.account!.name,
+      warning: warnings.length ? warnings.join(" · ") : null,
+    });
+  }
+  return items;
+}
+
+/**
+ * Extrae conceptos recurrentes (no movimientos históricos) desde texto, imagen o audio.
+ * Respeta las instrucciones del usuario: días de pago, filtros de secciones, ignorar fechas, etc.
+ */
+export async function extractRecurringItems(input: ImportExtractionInput): Promise<RecurringImportItem[]> {
+  const today = todayInBogota();
+  const [accounts, categories] = await Promise.all([
+    getAccounts(input.userId),
+    getCategories(input.userId),
+  ]);
+  const expenseCats = categories.filter((c) => c.kind === "expense").map((c) => c.name).join(", ");
+  const incomeCats = categories.filter((c) => c.kind === "income").map((c) => c.name).join(", ");
+  const accountNames = accounts.map((a) => a.name).join(", ");
+  const sourceLabel =
+    input.kind === "text"
+      ? "un archivo Excel/CSV"
+      : input.kind === "image"
+        ? "una foto de un cuadro, cuaderno o lista"
+        : "una nota de voz";
+
+  const system = [
+    "Eres un asistente experto en extraer GASTOS E INGRESOS RECURRENTES (pagos fijos, suscripciones, arriendos, servicios, cuotas, mensualidades) para una app de finanzas personales en Colombia (COP, zona America/Bogota).",
+    `Fecha actual: ${today}. Moneda: COP (pesos colombianos). Fuente: ${sourceLabel}.`,
+    "",
+    "Cuentas disponibles: " + (accountNames || "(ninguna)"),
+    "Categorías de gasto disponibles: " + (expenseCats || "(ninguna)"),
+    "Categorías de ingreso disponibles: " + (incomeCats || "(ninguna)"),
+    "",
+    "Reglas obligatorias:",
+    "- El usuario pidió guardar estos conceptos como RECURRENTES. Devuelve una fila por cada concepto recurrente; NO son movimientos históricos.",
+    "- OBEDECE con prioridad las instrucciones del usuario: filtros de secciones (por ejemplo \"de los WANTS solo toma Espacio\"), días de pago por concepto, ignorar fechas del cuadro, excluir o incluir filas, etc. Si el usuario dice ignorar las fechas del cuadro, NO uses esas fechas.",
+    "- NO extraigas filas que el usuario pidió excluir o que estén en secciones ignoradas.",
+    "- Para day_of_month (1 a 28): usa el día de pago que indique el usuario para ese concepto. Si no se indicó fecha para un concepto, usa 1 (primer día del mes). Si un mismo concepto se paga en dos días distintos, devuélvelo como DOS filas con sus respectivos días.",
+    "- Montos en COP sin decimales salvo centavos. \"20k\" = 20000, \"1.5M\" = 1500000, \"3.500\" = 3500.",
+    "- type: \"expense\" si es un pago/salida recurrente; \"income\" si es un ingreso recurrente (nómina, arriendo recibido, etc.).",
+    "- name: concepto corto y claro en español (máximo 80 caracteres).",
+    "- category y account deben ser el nombre EXACTO de una de las listas, o null si no se puede determinar.",
+    "- frequency: monthly por defecto; weekly, biweekly o yearly solo si el usuario lo indica explícitamente.",
+    "- warning: nota breve solo si hay algo dudoso (monto faltante/ilegible, día ajustado porque era mayor a 28, etc.); si no, null.",
+    "- Si no hay conceptos recurrentes claros, devuelve {\"items\":[]}.",
+    "",
+    "Devuelve SOLO un objeto JSON válido (sin markdown) con esta forma exacta:",
+    `{"items":[{"type":"expense","name":"Arriendo","amount":800000,"day_of_month":1,"frequency":"monthly","category":"Hogar","account":"Efectivo","warning":null}]}`,
+  ].join("\n");
+
+  const promptParts: string[] = [
+    "Extrae los conceptos recurrentes de esta fuente y devuelve el JSON solicitado.",
+  ];
+  if (input.hint) {
+    promptParts.push(
+      `Instrucciones del usuario (OBLIGATORIAS, tienen prioridad sobre lo que muestre la fuente):\n${input.hint.slice(0, 1200)}`,
+    );
+  }
+  if (input.kind === "text") {
+    promptParts.push(`Archivo: ${input.filename || "datos"}\n---\n${input.text}\n---`);
+  }
+
+  const raw = await geminiGenerate({
+    system,
+    prompt: promptParts.join("\n\n"),
+    temperature: 0.1,
+    maxOutputTokens: 8192,
+    timeoutMs: 45_000,
+    responseMimeType: "application/json",
+    attachments:
+      input.kind === "image" || input.kind === "audio"
+        ? [{ mimeType: input.mimeType, data: input.base64 }]
+        : undefined,
+  });
+
+  const parsed = parseRawJson(raw);
+  const result = RawRecurringPayloadSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new ImportExtractionError(
+      "No pude interpretar los recurrentes extraídos. Inténtalo de nuevo o prueba con un contenido más claro.",
+    );
+  }
+  return normalizeRecurringItems(result.data.items, categories, accounts, today);
 }

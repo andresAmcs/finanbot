@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { isErrorResponse, requireApiUser } from "@/lib/api";
 import { env } from "@/lib/env";
 import { createImportBatch } from "@/lib/imports/batches";
-import { extractImportItems } from "@/lib/imports/extract";
+import { extractImportItems, extractRecurringItems, isRecurringRequest } from "@/lib/imports/extract";
 import { spreadsheetToText } from "@/lib/imports/files";
 import { friendlyImportError } from "@/lib/imports/friendly";
+import { createRecurringImportBatch, summarizeRecurringImport } from "@/lib/imports/recurring";
 import { consumeAuthAttempt } from "@/lib/rate-limit";
 import { getUser } from "@/lib/repo";
 
@@ -66,6 +67,54 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const isImage = (file.type || "").startsWith("image/");
     const filename = file.name || (isImage ? "foto.jpg" : "archivo");
+    const recurringRequest = isRecurringRequest(hint);
+
+    if (recurringRequest) {
+      const recurringItems = isImage
+        ? await extractRecurringItems({
+            userId: user.id,
+            firstName: user.first_name,
+            kind: "image",
+            base64: buffer.toString("base64"),
+            mimeType: file.type || "image/jpeg",
+            filename,
+            hint,
+          })
+        : await extractRecurringItems({
+            userId: user.id,
+            firstName: user.first_name,
+            kind: "text",
+            text: await spreadsheetToText(filename, buffer),
+            filename,
+            hint,
+          });
+      if (!recurringItems.length) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "No encontré conceptos recurrentes claros con esas instrucciones. Prueba con un contenido más claro.",
+          },
+          { status: 422 },
+        );
+      }
+      const batch = await createRecurringImportBatch(
+        user.id,
+        isImage ? "web_photo" : "web_file",
+        filename,
+        recurringItems,
+      );
+      return NextResponse.json({
+        ok: true,
+        batch: {
+          id: batch.id,
+          kind: "recurring",
+          source: isImage ? "web_photo" : "web_file",
+          filename,
+          items: batch.items,
+          summary: summarizeRecurringImport(batch.items),
+        },
+      });
+    }
 
     const items = isImage
       ? await extractImportItems({
@@ -98,6 +147,7 @@ export async function POST(request: Request) {
       ok: true,
       batch: {
         id: batch.id,
+        kind: "one-off",
         source: batch.source,
         filename: batch.filename,
         items: batch.items,

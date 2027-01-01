@@ -39,6 +39,20 @@ export async function createImportBatch(
   return data as ImportBatchRow;
 }
 
+export async function getImportBatch(userId: number, batchId: string): Promise<ImportBatchRow | null> {
+  const { data, error } = await db()
+    .from("import_batches")
+    .select("*")
+    .eq("id", batchId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") throw new ImportMigrationError();
+    throw error;
+  }
+  return (data as ImportBatchRow | null) ?? null;
+}
+
 export async function confirmImportBatch(userId: number, batchId: string): Promise<ConfirmImportResult> {
   const { data, error } = await db().rpc("confirm_import_batch", {
     p_batch_id: batchId,

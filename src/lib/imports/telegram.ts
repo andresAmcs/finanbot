@@ -12,11 +12,20 @@ import {
   type TelegramMessage,
 } from "../telegram";
 import type { ImportItem, ImportSource, UserRow } from "../types";
-import { cancelImportBatch, confirmImportBatch, createImportBatch } from "./batches";
-import { extractImportItems } from "./extract";
+import { nextDueFor } from "../recurring";
+import { expandId, shortId } from "../shortid";
+import type { Frequency } from "../types";
+import { cancelImportBatch, confirmImportBatch, createImportBatch, getImportBatch } from "./batches";
+import { extractImportItems, extractRecurringItems, isRecurringRequest, type RecurringImportItem } from "./extract";
 import { spreadsheetToText } from "./files";
 import { friendlyImportError } from "./friendly";
 import { formatImportPreview } from "./presentation";
+import {
+  cancelRecurringImportBatch,
+  confirmRecurringImportBatch,
+  createRecurringImportBatch,
+  formatRecurringImportPreview,
+} from "./recurring";
 
 const MAX_TELEGRAM_FILE_BYTES = 19 * 1024 * 1024;
 
@@ -131,30 +140,33 @@ export async function handleImportMedia(user: UserRow, chatId: number, msg: Tele
       return;
     }
 
-    let items: ImportItem[];
     const hint = msg.caption || null;
-    if (plan.kind === "file") {
-      const text = await spreadsheetToText(plan.filename, buffer);
-      items = await extractImportItems({
-        userId: user.id,
-        firstName: user.first_name,
-        kind: "text",
-        text,
-        filename: plan.filename,
-        hint,
-      });
-    } else if (plan.kind === "image") {
-      items = await extractImportItems({
-        userId: user.id,
-        firstName: user.first_name,
-        kind: "image",
-        base64: buffer.toString("base64"),
-        mimeType: plan.mimeType,
-        filename: plan.filename,
-        hint,
-      });
-    } else {
-      items = await extractImportItems({
+    const recurringRequest = isRecurringRequest(hint);
+
+    const runExtraction = async <T>(extract: (input: Parameters<typeof extractImportItems>[0]) => Promise<T[]>): Promise<T[]> => {
+      if (plan.kind === "file") {
+        const text = await spreadsheetToText(plan.filename, buffer);
+        return extract({
+          userId: user.id,
+          firstName: user.first_name,
+          kind: "text",
+          text,
+          filename: plan.filename,
+          hint,
+        });
+      }
+      if (plan.kind === "image") {
+        return extract({
+          userId: user.id,
+          firstName: user.first_name,
+          kind: "image",
+          base64: buffer.toString("base64"),
+          mimeType: plan.mimeType,
+          filename: plan.filename,
+          hint,
+        });
+      }
+      return extract({
         userId: user.id,
         firstName: user.first_name,
         kind: "audio",
@@ -163,8 +175,31 @@ export async function handleImportMedia(user: UserRow, chatId: number, msg: Tele
         filename: plan.filename,
         hint,
       });
+    };
+
+    if (recurringRequest) {
+      const recurringItems = await runExtraction(extractRecurringItems);
+      if (!recurringItems.length) {
+        await editOrSend(
+          chatId,
+          ackId,
+          `No encontré conceptos recurrentes claros en tu ${label} con esas instrucciones. Prueba con un contenido más claro.`,
+        );
+        return;
+      }
+      const recurringBatch = await createRecurringImportBatch(user.id, plan.source, plan.filename, recurringItems);
+      const token = shortId(recurringBatch.id);
+      const preview = formatRecurringImportPreview(plan.source, plan.filename, recurringItems);
+      await editOrSend(chatId, ackId, preview, [
+        [
+          { text: `🔁 Crear ${recurringItems.length} recurrente(s)`, callback_data: `rim:confirm:${token}` },
+          { text: "❌ Cancelar", callback_data: `rim:cancel:${token}` },
+        ],
+      ]);
+      return;
     }
 
+    const items = await runExtraction(extractImportItems);
     if (!items.length) {
       await editOrSend(
         chatId,
@@ -181,6 +216,7 @@ export async function handleImportMedia(user: UserRow, chatId: number, msg: Tele
         { text: `✅ Confirmar (${items.length})`, callback_data: `import:confirm:${batch.id}` },
         { text: "❌ Cancelar", callback_data: `import:cancel:${batch.id}` },
       ],
+      [{ text: "🔁 Guardar como recurrentes", callback_data: `import:recurring:${batch.id}` }],
     ]);
   } catch (err) {
     console.error("[imports/telegram]", err);
@@ -236,6 +272,106 @@ export async function handleImportCallback(
       }
     } catch (err) {
       console.error("[imports/telegram] cancelar", err);
+      await editOrSend(chatId, messageId, escapeHtml(friendlyImportError(err)));
+    }
+    return;
+  }
+
+  if (action === "recurring") {
+    await answerCallbackQuery(callbackQueryId, "Preparando recurrentes…");
+    try {
+      const previous = await getImportBatch(userId, batchId);
+      if (!previous || previous.status !== "pending") {
+        await editOrSend(chatId, messageId, "Esta importación ya fue procesada.");
+        return;
+      }
+      const recurringItems: RecurringImportItem[] = previous.items.map((item) => {
+        const rawDay = Number(item.occurred_on.slice(8, 10)) || 1;
+        const day = Math.min(28, Math.max(1, rawDay));
+        const frequency: Frequency = "monthly";
+        return {
+          type: item.type,
+          name: item.description,
+          amount: item.amount,
+          day_of_month: day,
+          frequency,
+          next_due: nextDueFor(frequency, day),
+          category_id: item.category_id,
+          category_name: item.category_name,
+          account_id: item.account_id,
+          account_name: item.account_name,
+          warning: item.warning ?? null,
+        };
+      });
+      await cancelImportBatch(userId, batchId);
+      const recurringBatch = await createRecurringImportBatch(userId, previous.source, previous.filename, recurringItems);
+      const token = shortId(recurringBatch.id);
+      const preview = formatRecurringImportPreview(previous.source, previous.filename, recurringItems);
+      await editOrSend(chatId, messageId, preview, [
+        [
+          { text: `🔁 Crear ${recurringItems.length} recurrente(s)`, callback_data: `rim:confirm:${token}` },
+          { text: "❌ Cancelar", callback_data: `rim:cancel:${token}` },
+        ],
+      ]);
+    } catch (err) {
+      console.error("[imports/telegram] convertir a recurrentes", err);
+      await editOrSend(chatId, messageId, escapeHtml(friendlyImportError(err)));
+    }
+  }
+}
+
+/** Botones de confirmación de una importación de conceptos recurrentes. */
+export async function handleRecurringImportCallback(
+  userId: number,
+  chatId: number,
+  messageId: number,
+  callbackQueryId: string,
+  action: string,
+  token: string,
+): Promise<void> {
+  const batchId = expandId(token);
+  if (!batchId) {
+    await answerCallbackQuery(callbackQueryId, "Enlace inválido");
+    return;
+  }
+
+  if (action === "confirm") {
+    await answerCallbackQuery(callbackQueryId, "Creando recurrentes…");
+    try {
+      const result = await confirmRecurringImportBatch(userId, batchId);
+      if (result.status === "ok") {
+        await editOrSend(
+          chatId,
+          messageId,
+          `✅ <b>Recurrentes creados</b>\nSe crearon ${result.created ?? 0} regla(s) recurrente(s). Te avisaré cuando llegue cada pago.`,
+        );
+      } else if (result.status === "already_confirmed") {
+        await editOrSend(chatId, messageId, "✅ Estos recurrentes ya habían sido creados.");
+      } else if (result.status === "cancelled") {
+        await editOrSend(chatId, messageId, "❌ Esta importación fue cancelada; no se creó nada.");
+      } else if (result.status === "expired") {
+        await editOrSend(chatId, messageId, "Esta importación expiró. Vuelve a enviar el contenido.");
+      } else {
+        await editOrSend(chatId, messageId, "No encontré esa importación.");
+      }
+    } catch (err) {
+      console.error("[imports/telegram] confirmar recurrentes", err);
+      await editOrSend(chatId, messageId, escapeHtml(friendlyImportError(err)));
+    }
+    return;
+  }
+
+  if (action === "cancel") {
+    await answerCallbackQuery(callbackQueryId, "Cancelada");
+    try {
+      const result = await cancelRecurringImportBatch(userId, batchId);
+      if (result.status === "cancelled") {
+        await editOrSend(chatId, messageId, "❌ Importación de recurrentes cancelada. No se creó nada.");
+      } else {
+        await editOrSend(chatId, messageId, "Esta importación ya fue procesada.");
+      }
+    } catch (err) {
+      console.error("[imports/telegram] cancelar recurrentes", err);
       await editOrSend(chatId, messageId, escapeHtml(friendlyImportError(err)));
     }
   }

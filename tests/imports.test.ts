@@ -3,11 +3,19 @@ import { test } from "node:test";
 import ExcelJS from "exceljs";
 import { GeminiError } from "../src/lib/ai/gemini";
 import { ImportMigrationError } from "../src/lib/imports/batches";
-import { ImportExtractionError, summarizeImport } from "../src/lib/imports/extract";
+import { ImportExtractionError, isRecurringRequest, summarizeImport } from "../src/lib/imports/extract";
 import { ImportFileError, parseDelimited, spreadsheetToText } from "../src/lib/imports/files";
 import { friendlyImportError } from "../src/lib/imports/friendly";
 import { formatImportPreview } from "../src/lib/imports/presentation";
 import type { ImportItem } from "../src/lib/types";
+
+test("detecta intención de guardar como recurrentes en el contexto del mensaje", () => {
+  assert.equal(isRecurringRequest("estos son mis gastos recurrentes, ignora las fechas del cuadro"), true);
+  assert.equal(isRecurringRequest("pagos fijos mensuales"), true);
+  assert.equal(isRecurringRequest("la factura se paga el 15 de cada mes"), true);
+  assert.equal(isRecurringRequest("factura de la luz de marzo"), false);
+  assert.equal(isRecurringRequest(null), false);
+});
 
 test("parseDelimited maneja comillas, punto y coma y saltos de línea", () => {
   const csv = 'fecha;descripcion;monto\r\n2026-12-01;"Café ""La 14""";"3.500"\r\n2026-12-02;Taxi;18000\r\n';

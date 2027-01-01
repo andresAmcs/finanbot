@@ -1,6 +1,6 @@
 import { answerFinanceQuestion, isFinanceQuestion } from "../ai/finance-chat";
 import { mergeSettings } from "../defaults";
-import { handleImportCallback, handleImportMedia } from "../imports/telegram";
+import { handleImportCallback, handleImportMedia, handleRecurringImportCallback } from "../imports/telegram";
 import { env } from "../env";
 import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { advanceDue, runJobs } from "../jobs/run";
@@ -481,6 +481,7 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
           "• <code>¿cómo voy con mi presupuesto?</code>",
           "",
           "Importar con IA: envíame una <b>nota de voz</b>, una <b>foto</b> de tu cuaderno o un archivo <b>Excel (.xlsx)/CSV</b>. Te muestro lo extraído y tú confirmas antes de guardar.",
+          "Para guardarlos como <b>recurrentes</b>, escribe en el pie de foto/mensaje palabras como \"recurrentes\" o \"cada mes\" y tus instrucciones (ej. \"ignora las fechas del cuadro\"). También puedes tocar <b>Guardar como recurrentes</b> en la vista previa.",
           "",
           "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /prestamos · /ajustes · /login",
           "",
@@ -949,9 +950,13 @@ async function handleCallback(
     }
   }
 
-  // Importaciones pendientes: confirmar o cancelar lote.
-  if (parts[0] === "import" && (parts[1] === "confirm" || parts[1] === "cancel")) {
+  // Importaciones pendientes: confirmar, cancelar o convertir a recurrentes.
+  if (parts[0] === "import" && (parts[1] === "confirm" || parts[1] === "cancel" || parts[1] === "recurring")) {
     return handleImportCallback(userId, chatId, messageId, callbackQueryId, parts[1], parts[2] || "");
+  }
+
+  if (parts[0] === "rim" && (parts[1] === "confirm" || parts[1] === "cancel")) {
+    return handleRecurringImportCallback(userId, chatId, messageId, callbackQueryId, parts[1], parts[2] || "");
   }
 
   // Confirmación de recurrentes: reclamamos la regla de forma atómica para que
