@@ -40,7 +40,9 @@ export async function parseNaturalLanguage(
   const base = parseWithRules(text, ctx);
   let result: ParsedTransaction = base;
 
-  if (base.needsReview && ctx.llmEnabled && env.geminiApiKey()) {
+  // Si el tipo (gasto/ingreso) es incierto no dejamos que la IA lo adivine:
+  // se pregunta al usuario con botones antes de registrar.
+  if (base.needsReview && !base.typeUncertain && ctx.llmEnabled && env.geminiApiKey()) {
     const ai = await parseWithLLM(text, ctx);
     if (ai && ai.amount > 0) {
       const aiCategory = resolveCategory(ai.category ?? undefined, ctx.categories, ai.type);
@@ -78,6 +80,7 @@ export async function parseNaturalLanguage(
 
   return {
     ...result,
+    typeUncertain: base.typeUncertain ?? false,
     categoryId: category?.id ?? "",
     accountId: account.id,
     toAccountId: toAccount?.id ?? null,

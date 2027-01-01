@@ -8,6 +8,14 @@ import { linkTelegramAccount } from "../link";
 import { issueLoginCode } from "../login-codes";
 import { clearAuthAttempts, consumeAuthAttempt } from "../rate-limit";
 import { parseNaturalLanguage } from "../parser";
+import { matchKeyword } from "../parser/rules";
+import {
+  cancelPendingMovement,
+  claimPendingMovement,
+  createPendingMovement,
+  releasePendingMovement,
+  type PendingMovement,
+} from "../pending";
 import {
   createTransaction,
   deleteTransaction,
@@ -418,6 +426,7 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
           "",
           "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /ajustes · /login",
           "",
+          "Si no es claro si es gasto o ingreso, te pregunto con botones antes de registrar.",
           "Tras registrar puedes cambiar la categoría o la cuenta, o deshacer con los botones.",
           "¿Cuenta web? /login para entrar o /vincular CÓDIGO para unir este chat.",
         ].join("\n"),
@@ -568,6 +577,48 @@ async function handleNaturalText(user: UserRow, chatId: number, text: string): P
     return;
   }
 
+  // Sin señal clara de gasto/ingreso: preguntar antes de registrar (no adivinar).
+  if (parsed.typeUncertain && parsed.type !== "transfer") {
+    try {
+      const pending = await createPendingMovement({
+        userId: user.id,
+        chatId,
+        amount: parsed.amount,
+        description: parsed.description,
+        occurredOn: parsed.occurredOn,
+        accountId: parsed.accountId || null,
+        rawMessage: text,
+      });
+      const token = shortId(pending.id);
+      await sendMessage(
+        chatId,
+        [
+          "🤔 No estoy seguro si esto es un gasto o un ingreso:",
+          "",
+          `${bold(parsed.description)} · ${bold(formatCOP(parsed.amount))}`,
+          `Fecha: ${formatDateHuman(parsed.occurredOn)}`,
+          "",
+          "¿Qué es?",
+        ].join("\n"),
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: "💸 Es un gasto", callback_data: `clarify:expense:${token}` },
+                { text: "💰 Es un ingreso", callback_data: `clarify:income:${token}` },
+              ],
+              [{ text: "Cancelar", callback_data: `clarify:cancel:${token}` }],
+            ],
+          },
+        },
+      );
+    } catch (err) {
+      console.error("[clarify] No se pudo guardar el pendiente:", err);
+      await sendMessage(chatId, "🤔 Necesito confirmar si es gasto o ingreso, pero no pude guardar la pregunta. Inténtalo de nuevo en un momento.");
+    }
+    return;
+  }
+
   const tx = await createTransaction(user.id, {
     accountId: parsed.accountId,
     toAccountId: parsed.toAccountId,
@@ -609,6 +660,79 @@ async function handleCallback(
   if (parts[0] === "menu") {
     await answerCallbackQuery(callbackQueryId, "");
     return handleSection(user, chatId, parts[1], messageId);
+  }
+
+  // Aclaración de tipo (gasto vs ingreso) para movimientos ambiguos.
+  if (parts[0] === "clarify" && (parts[1] === "expense" || parts[1] === "income" || parts[1] === "cancel")) {
+    const pendingId = expandId(parts[2] || "");
+    if (!pendingId) return answerCallbackQuery(callbackQueryId, "Enlace inválido");
+
+    if (parts[1] === "cancel") {
+      try {
+        const cancelled = await cancelPendingMovement(pendingId, userId);
+        await answerCallbackQuery(callbackQueryId, cancelled ? "Cancelado" : "Ya fue procesada");
+        if (cancelled) await editMessageText(chatId, messageId, "Movimiento descartado.");
+      } catch (err) {
+        console.error("[clarify/cancel]", err);
+        await answerCallbackQuery(callbackQueryId, "No se pudo cancelar");
+      }
+      return;
+    }
+
+    let pending: PendingMovement | null;
+    try {
+      pending = await claimPendingMovement(pendingId, userId);
+    } catch (err) {
+      console.error("[clarify/claim]", err);
+      await answerCallbackQuery(callbackQueryId, "No se pudo procesar la confirmación");
+      return;
+    }
+    if (!pending) {
+      return answerCallbackQuery(callbackQueryId, "Esta confirmación expiró o ya fue procesada");
+    }
+
+    const chosenType = parts[1] === "income" ? "income" : "expense";
+    let tx: TransactionRow;
+    try {
+      const [accounts, categories] = await Promise.all([getAccounts(userId), getCategories(userId)]);
+      const account = accounts.find((a) => a.id === pending.account_id) ?? accounts[0];
+      if (!account) throw new Error("No hay cuentas configuradas");
+      const matched = matchKeyword(pending.description, categories, chosenType).category;
+      const category =
+        matched ??
+        categories.find((c) => c.kind === chosenType && c.name.startsWith("Otros")) ??
+        categories.find((c) => c.kind === chosenType) ??
+        null;
+      tx = await createTransaction(userId, {
+        accountId: account.id,
+        categoryId: category?.id ?? null,
+        type: chosenType,
+        amount: toNumber(pending.amount),
+        description: pending.description,
+        occurredOn: pending.occurred_on,
+        source: "telegram",
+        rawMessage: pending.raw_message,
+      });
+    } catch (err) {
+      console.error("[clarify/confirm]", err);
+      await releasePendingMovement(pendingId, userId).catch(() => undefined);
+      await answerCallbackQuery(callbackQueryId, "No se pudo registrar");
+      await sendMessage(chatId, "No pude registrar el movimiento. Inténtalo de nuevo en un rato.").catch(() => undefined);
+      return;
+    }
+
+    await answerCallbackQuery(callbackQueryId, chosenType === "income" ? "Registrado como ingreso" : "Registrado como gasto");
+    try {
+      const [freshAccounts, freshCategories] = await Promise.all([getAccounts(userId), getCategories(userId)]);
+      const text = await confirmationText(tx, freshAccounts, freshCategories);
+      await editMessageText(chatId, messageId, text, {
+        reply_markup: { inline_keyboard: txActions(shortId(tx.id)) },
+      });
+    } catch (err) {
+      console.error("[clarify/edit]", err);
+      await sendNewConfirmation(chatId, tx).catch(() => undefined);
+    }
+    return;
   }
 
   // Confirmación / edición de movimientos

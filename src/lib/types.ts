@@ -138,4 +138,6 @@ export interface ParsedTransaction {
   confidence: number; // 0..1
   engine: "rules" | "llm" | "hybrid";
   needsReview: boolean;
+  /** true cuando no hay señal clara de gasto/ingreso y conviene preguntar antes de registrar. */
+  typeUncertain?: boolean;
 }

@@ -73,3 +73,31 @@ test("montos abreviados y fecha hoy", () => {
   assert.equal(r.description, "Taxi");
   assert.equal(r.occurredOn, todayInBogota(new Date("2026-12-23T15:00:00Z")));
 });
+
+test("marca como incierto el tipo cuando no hay señal clara de gasto o ingreso", () => {
+  const mamita = parseWithRules("faltan los 20000 de mi mamá", ctx);
+  assert.equal(mamita.amount, 20000);
+  assert.equal(mamita.typeUncertain, true);
+  assert.equal(mamita.needsReview, true);
+
+  const soloMonto = parseWithRules("20000", ctx);
+  assert.equal(soloMonto.typeUncertain, true);
+});
+
+test("no marca incierto cuando el tipo es explícito o lo da una categoría clara", () => {
+  const cafe = parseWithRules("café 3.500 nequi", ctx);
+  assert.equal(cafe.type, "expense");
+  assert.equal(cafe.typeUncertain, false);
+
+  const arriendo = parseWithRules("arriendo 1.200.000", ctx);
+  assert.equal(arriendo.type, "expense");
+  assert.equal(arriendo.typeUncertain, false);
+
+  const nomina = parseWithRules("recibí 50.000 de mi mamá", ctx);
+  assert.equal(nomina.type, "income");
+  assert.equal(nomina.typeUncertain, false);
+
+  const pagoRecibido = parseWithRules("me pagaron el arriendo 1.200.000", ctx);
+  assert.equal(pagoRecibido.type, "income");
+  assert.equal(pagoRecibido.typeUncertain, false);
+});

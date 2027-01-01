@@ -1,6 +1,6 @@
 import { ACCOUNT_ALIASES, DEFAULT_CATEGORIES } from "../defaults";
 import { addDays, todayInBogota } from "../format";
-import type { AccountRow, CategoryRow, ParsedTransaction } from "../types";
+import type { AccountRow, CategoryRow, ParsedTransaction, TransactionType } from "../types";
 
 export function normalizeText(input: string): string {
   return input
@@ -101,6 +101,7 @@ const INCOME_WORDS = [
   "recibi", "cobre", "cobro", "ingreso", "nomina", "sueldo", "salario", "gane",
   "venta", "devolucion", "reembolso", "me pagaron", "me depositaron", "consignacion",
   "intereses", "dividendo", "freelance", "contrato", "abono recibido",
+  "me dieron", "me dio", "me regalo", "me devolvio", "me devolvieron", "me consigno", "me consignaron",
 ];
 const EXPENSE_WORDS = [
   "pague", "gaste", "compre", "costo", "me cobraron", "saque", "retire", "envie",
@@ -111,12 +112,6 @@ const ACTION_VERBS = [
   "gasto", "ingreso", "me cobraron", "me pagaron", "me depositaron", "saque", "retire",
   "envie", "transferi", "transfieri", "pase", "movi", "deje", "use", "hice",
 ];
-
-function detectType(norm: string): "expense" | "income" {
-  if (INCOME_WORDS.some((w) => norm.includes(w))) return "income";
-  if (EXPENSE_WORDS.some((w) => norm.includes(w))) return "expense";
-  return "expense";
-}
 
 export function matchKeyword(
   text: string,
@@ -211,18 +206,44 @@ export interface RuleContext {
   today?: string;
 }
 
+/**
+ * Detecta gasto/ingreso solo si hay una señal clara:
+ * 1) verbo/palabra explícita (pagué, recibí, nómina...), 
+ * 2) si no hay verbo, una categoría con palabra clave clara (café, taxi, arriendo...).
+ * Si no hay señal o hay señales opuestas, marca uncertain para preguntar al usuario.
+ */
+function detectType(
+  norm: string,
+  text: string,
+  categories: CategoryRow[],
+): { type: "expense" | "income"; uncertain: boolean } {
+  const incomeWord = INCOME_WORDS.some((w) => norm.includes(w));
+  const expenseWord = EXPENSE_WORDS.some((w) => norm.includes(w));
+  if (incomeWord && !expenseWord) return { type: "income", uncertain: false };
+  if (expenseWord && !incomeWord) return { type: "expense", uncertain: false };
+  if (incomeWord && expenseWord) return { type: "expense", uncertain: true };
+
+  const expenseCategory = matchKeyword(text, categories, "expense").category;
+  const incomeCategory = matchKeyword(text, categories, "income").category;
+  if (expenseCategory && !incomeCategory) return { type: "expense", uncertain: false };
+  if (incomeCategory && !expenseCategory) return { type: "income", uncertain: false };
+  return { type: "expense", uncertain: true };
+}
+
 /** Parser principal basado en reglas, sin dependencias externas ni costes. */
 export function parseWithRules(text: string, ctx: RuleContext): ParsedTransaction {
   const today = ctx.today ?? todayInBogota();
   const norm = normalizeText(text);
   const amounts = extractAmounts(text);
   const dateFound = extractDate(text, today);
-  const type = detectType(norm);
-  const categoryMatch = matchKeyword(text, ctx.categories, type);
-  const accountMatch = matchAccount(text, ctx.accounts);
-
   // Transferencia: "transferí 50000 de efectivo a nequi"
   const transferVerb = /\b(transferi|transfieri|pase|movi|envie)\b/.test(norm);
+  const detected = detectType(norm, text, ctx.categories);
+  const baseType = detected.type;
+  const type: TransactionType = transferVerb ? "transfer" : baseType;
+  const typeUncertain = !transferVerb && detected.uncertain;
+  const categoryMatch = matchKeyword(text, ctx.categories, baseType);
+  const accountMatch = matchAccount(text, ctx.accounts);
   const toAccountMatch = matchAccount(
     norm.replace(normalizeText(accountMatch?.name || ""), " "),
     ctx.accounts,
@@ -233,9 +254,9 @@ export function parseWithRules(text: string, ctx: RuleContext): ParsedTransactio
     : null;
 
   const fallbackCategory =
-    ctx.categories.find((c) => c.kind === type && (c.name === "Otros gastos" || c.name === "Otros ingresos")) ||
-    ctx.categories.find((c) => c.kind === type) ||
-    DEFAULT_CATEGORIES.find((c) => c.kind === type);
+    ctx.categories.find((c) => c.kind === baseType && (c.name === "Otros gastos" || c.name === "Otros ingresos")) ||
+    ctx.categories.find((c) => c.kind === baseType) ||
+    DEFAULT_CATEGORIES.find((c) => c.kind === baseType);
 
   const category = categoryMatch.category || fallbackCategory;
   const description = cleanDescription(
@@ -257,16 +278,18 @@ export function parseWithRules(text: string, ctx: RuleContext): ParsedTransactio
   if (dateFound) confidence += 0.05;
   if (amounts.length > 1) confidence -= 0.15;
   if (!mainAmount) confidence -= 0.4;
+  if (typeUncertain) confidence -= 0.15;
   confidence = Math.max(0, Math.min(1, confidence));
 
   const needsReview =
     !mainAmount ||
     amounts.length > 1 ||
     !categoryMatch.category ||
+    typeUncertain ||
     (transferVerb && (!accountMatch || !toAccountMatch));
 
   return {
-    type: transferVerb && accountMatch && toAccountMatch ? "transfer" : type,
+    type,
     amount: mainAmount?.value ?? 0,
     description,
     occurredOn: dateFound?.date ?? today,
@@ -275,5 +298,6 @@ export function parseWithRules(text: string, ctx: RuleContext): ParsedTransactio
     confidence,
     engine: "rules",
     needsReview,
+    typeUncertain,
   };
 }
