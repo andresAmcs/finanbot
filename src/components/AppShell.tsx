@@ -9,6 +9,7 @@ import {
   ChartPieIcon,
   Cog6ToothIcon,
   HomeIcon,
+  SparklesIcon,
   UserIcon,
   WalletIcon,
   XMarkIcon,
@@ -20,6 +21,7 @@ import { ThemeToggle } from "./Theme";
 
 const LINKS = [
   { href: "/", label: "Resumen", Icon: HomeIcon },
+  { href: "/lukitas", label: "Lukitas", Icon: SparklesIcon },
   { href: "/movimientos", label: "Movimientos", Icon: ArrowsRightLeftIcon },
   { href: "/presupuestos", label: "Presupuestos", Icon: ChartPieIcon },
   { href: "/cuentas", label: "Cuentas", Icon: WalletIcon },

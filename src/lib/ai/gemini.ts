@@ -16,6 +16,11 @@ export interface GeminiInlineData {
   data: string;
 }
 
+export interface GeminiHistoryTurn {
+  role: "user" | "model";
+  text: string;
+}
+
 export interface GeminiGenerateInput {
   prompt: string;
   system?: string;
@@ -24,6 +29,7 @@ export interface GeminiGenerateInput {
   timeoutMs?: number;
   responseMimeType?: string;
   attachments?: GeminiInlineData[];
+  history?: GeminiHistoryTurn[];
 }
 
 // Modelos retirados -> reemplazo recomendado por Google (capa gratuita).
@@ -57,8 +63,12 @@ export async function geminiGenerate(input: GeminiGenerateInput): Promise<string
     })),
     { text: input.prompt },
   ];
+  const historyContents = (input.history ?? []).map((turn) => ({
+    role: turn.role,
+    parts: [{ text: turn.text }],
+  }));
   const body: Record<string, unknown> = {
-    contents: [{ role: "user", parts }],
+    contents: [...historyContents, { role: "user", parts }],
     generationConfig: {
       temperature: input.temperature ?? 0.4,
       maxOutputTokens: input.maxOutputTokens ?? 1024,
