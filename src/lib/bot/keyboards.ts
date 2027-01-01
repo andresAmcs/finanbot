@@ -11,9 +11,10 @@ export function mainMenu(): InlineButton[][] {
       { text: "🔁 Recurrentes", callback_data: "menu:recurrentes" },
     ],
     [
+      { text: "🏦 Préstamos", callback_data: "menu:prestamos" },
       { text: "⚙️ Ajustes", callback_data: "menu:ajustes" },
-      { text: "❓ Ayuda", callback_data: "menu:ayuda" },
     ],
+    [{ text: "❓ Ayuda", callback_data: "menu:ayuda" }],
   ];
 }
 

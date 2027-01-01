@@ -74,7 +74,8 @@ export interface TelegramUpdate {
 
 export interface InlineButton {
   text: string;
-  callback_data: string;
+  callback_data?: string;
+  url?: string;
 }
 
 export interface SendMessageOptions {
@@ -196,6 +197,7 @@ export const BOT_COMMANDS = [
   { command: "cuentas", description: "Saldos por cuenta" },
   { command: "presupuestos", description: "Presupuestos del mes" },
   { command: "recurrentes", description: "Pagos e ingresos fijos" },
+  { command: "prestamos", description: "Préstamos y cuotas pendientes" },
   { command: "ajustes", description: "Horarios y notificaciones" },
   { command: "login", description: "Código para entrar a la web" },
   { command: "ayuda", description: "Ejemplos y comandos" },

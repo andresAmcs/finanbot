@@ -4,6 +4,7 @@ import {
   ArrowLeftStartOnRectangleIcon,
   ArrowPathIcon,
   ArrowsRightLeftIcon,
+  BanknotesIcon,
   Bars3Icon,
   ChartPieIcon,
   Cog6ToothIcon,
@@ -23,6 +24,7 @@ const LINKS = [
   { href: "/presupuestos", label: "Presupuestos", Icon: ChartPieIcon },
   { href: "/cuentas", label: "Cuentas", Icon: WalletIcon },
   { href: "/recurrentes", label: "Recurrentes", Icon: ArrowPathIcon },
+  { href: "/prestamos", label: "Préstamos", Icon: BanknotesIcon },
   { href: "/ajustes", label: "Ajustes", Icon: Cog6ToothIcon },
 ];
 

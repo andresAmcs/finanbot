@@ -92,6 +92,48 @@ export interface RecurringRuleRow {
   created_at: string;
 }
 
+export type LoanDirection = "debt" | "receivable";
+export type LoanRateType = "EA" | "monthly";
+export type LoanStatus = "active" | "paid" | "cancelled";
+export type LoanInstallmentStatus = "pending" | "paid" | "skipped";
+
+export interface LoanRow {
+  id: string;
+  user_id: number;
+  name: string;
+  direction: LoanDirection;
+  principal: number | string;
+  rate_type: LoanRateType;
+  rate_pct: number | string;
+  monthly_rate: number | string;
+  term_months: number;
+  payment_amount: number | string;
+  current_balance: number | string;
+  first_due: string;
+  day_of_month: number;
+  account_id: string | null;
+  category_id: string | null;
+  status: LoanStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LoanInstallmentRow {
+  id: string;
+  loan_id: string;
+  user_id: number;
+  number: number;
+  due_date: string;
+  opening_balance: number | string;
+  interest: number | string;
+  principal: number | string;
+  payment: number | string;
+  ending_balance: number | string;
+  status: LoanInstallmentStatus;
+  transaction_id: string | null;
+  paid_at: string | null;
+}
+
 export type ImportSource = "telegram_audio" | "telegram_photo" | "telegram_file" | "web_file" | "web_photo";
 
 export interface ImportItem {

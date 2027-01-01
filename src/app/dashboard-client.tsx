@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CategoryPie, DailyBars } from "@/components/Charts";
 import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { formatCOP, formatDateHuman, toNumber } from "@/lib/format";
+import type { LoanOverview } from "@/lib/loans/repo";
 import type { OnboardingState } from "@/lib/onboarding";
 import type { MonthlySnapshot } from "@/lib/repo";
 import type { AccountRow, CategoryRow, TransactionRow } from "@/lib/types";
@@ -17,9 +18,10 @@ interface Props {
   snapshot: MonthlySnapshot;
   globalBudget: number;
   onboarding: OnboardingState;
+  loans: LoanOverview[];
 }
 
-export function DashboardClient({ userName, accounts, categories, transactions, snapshot, globalBudget, onboarding }: Props) {
+export function DashboardClient({ userName, accounts, categories, transactions, snapshot, globalBudget, onboarding, loans }: Props) {
   const totalBalance = accounts.reduce((sum, a) => sum + toNumber(a.balance), 0);
   const budgeted = categories.filter((c) => c.kind === "expense" && toNumber(c.budget_monthly) > 0);
   const spentByCat = new Map(snapshot.byCategory.map((c) => [c.name, c.amount]));
@@ -38,6 +40,42 @@ export function DashboardClient({ userName, accounts, categories, transactions, 
       </div>
 
       <OnboardingChecklist initial={onboarding} accounts={accounts} categories={categories} />
+
+      {loans.length > 0 && (
+        <div className="card p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h2 className="section-title">Préstamos activos</h2>
+            <Link href="/prestamos" className="text-[11px] text-accent hover:underline">Ver todos</Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {loans.slice(0, 4).map(({ loan, paidCount, remainingCount, nextDue, totalInterestRemaining }) => {
+              const total = paidCount + remainingCount;
+              const pct = total > 0 ? Math.round((paidCount / total) * 100) : 0;
+              return (
+                <div key={loan.id} className="rounded-md border border-line bg-elevated/40 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink truncate">{loan.name}</span>
+                    <span className={`text-[10px] font-semibold ${loan.direction === "debt" ? "text-negative" : "text-positive"}`}>
+                      {loan.direction === "debt" ? "Deuda" : "Me deben"}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2 mt-1">
+                    <span className="text-sm font-bold text-ink">{formatCOP(loan.current_balance)}</span>
+                    <span className="text-[10px] text-muted">faltan {remainingCount} de {total} cuotas</span>
+                  </div>
+                  <div className="h-1.5 rounded-sm bg-elevated overflow-hidden mt-1.5">
+                    <div className={loan.direction === "debt" ? "h-full bg-accent" : "h-full bg-positive"} style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="flex justify-between text-[10px] text-muted mt-1">
+                    <span>{nextDue ? `Próxima: ${formatDateHuman(nextDue)}` : "Sin cuotas pendientes"}</span>
+                    <span>Intereses rest.: {formatCOP(totalInterestRemaining)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <div className="card p-3">

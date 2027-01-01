@@ -1,5 +1,6 @@
 import { purgeExpiredBackups } from "../backup";
 import { env } from "../env";
+import { getDueLoanInstallments, getLoansOverview } from "../loans/repo";
 import { purgeExpiredPendingMovements } from "../pending";
 import { purgeExpiredPendingRecurring } from "../recurring";
 import { formatDateHuman, formatCOP, monthStart, timeInBogota, todayInBogota, toNumber, weekdayInBogota } from "../format";
@@ -78,7 +79,10 @@ export function isTimeReached(current: string, target: string): boolean {
 }
 
 async function buildSummaryText(user: UserRow, monthDate: string): Promise<string> {
-  const snapshot = await getMonthlySnapshot(user.id, monthDate);
+  const [snapshot, loans] = await Promise.all([
+    getMonthlySnapshot(user.id, monthDate),
+    getLoansOverview(user.id),
+  ]);
   const lines = [
     `${bold("📊 Resumen de " + monthDate.slice(0, 7))}`,
     `Ingresos: ${bold(formatCOP(snapshot.income))}`,
@@ -91,6 +95,21 @@ async function buildSummaryText(user: UserRow, monthDate: string): Promise<strin
     for (const c of snapshot.byCategory.slice(0, 6)) {
       lines.push(`• ${c.name}: ${formatCOP(c.amount)}`);
     }
+  }
+  if (loans.length) {
+    lines.push("", bold("🏦 Préstamos activos"));
+    let debt = 0;
+    let receivable = 0;
+    for (const item of loans.slice(0, 5)) {
+      const balance = toNumber(item.loan.current_balance);
+      if (item.loan.direction === "debt") debt += balance;
+      else receivable += balance;
+      const total = item.paidCount + item.remainingCount;
+      lines.push(
+        `• ${bold(item.loan.name)}: ${formatCOP(balance)} · faltan ${item.remainingCount}/${total} cuotas${item.nextDue ? ` · próx. ${formatDateHuman(item.nextDue)}` : ""}`,
+      );
+    }
+    lines.push(`Deuda pendiente: ${bold(formatCOP(debt))} · Me deben: ${bold(formatCOP(receivable))}`);
   }
   return lines.join("\n");
 }
@@ -212,6 +231,31 @@ async function processUser(user: UserRow, now: Date): Promise<JobResult> {
       );
       actions.push(`auto-registro recurrente ${rule.name}`);
     }
+  }
+
+  // 4b. Cuotas de préstamos pendientes (con confirmación por botón)
+  const dueLoans = await getDueLoanInstallments(user.id, date);
+  for (const { loan, installment } of dueLoans) {
+    const sent = await sendOnce(
+      user.id,
+      "loan",
+      `loan:${loan.id}:${installment.id}`,
+      user.chat_id,
+      [
+        `🏦 ${bold("Cuota de préstamo")}`,
+        `${bold(loan.name)} · cuota ${installment.number}/${loan.term_months}`,
+        `${bold(formatCOP(installment.payment))} (interés ${formatCOP(installment.interest)} · capital ${formatCOP(installment.principal)})`,
+        `Vence ${formatDateHuman(installment.due_date)} · saldo después ${formatCOP(installment.ending_balance)}`,
+      ].join("\n"),
+      {
+        reply_markup: {
+          inline_keyboard: [[
+            { text: "✅ Registrar pago", callback_data: `loan:pay:${shortId(loan.id)}:${shortId(installment.id)}` },
+          ]],
+        },
+      },
+    );
+    if (sent) actions.push(`aviso cuota préstamo ${loan.name}`);
   }
 
   // 5. Aviso de fecha de pago de tarjeta de crédito (2 días antes o el mismo día)

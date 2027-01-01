@@ -6,6 +6,7 @@ import { formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { advanceDue, runJobs } from "../jobs/run";
 import { linkTelegramAccount } from "../link";
 import { issueLoginCode } from "../login-codes";
+import { getLoansOverview, payLoanInstallment } from "../loans/repo";
 import { clearAuthAttempts, consumeAuthAttempt } from "../rate-limit";
 import { parseNaturalLanguage } from "../parser";
 import { matchKeyword } from "../parser/rules";
@@ -288,9 +289,36 @@ async function refreshConfirmation(
   });
 }
 
+function loansSummaryLines(overviews: Array<{
+  loan: { name: string; direction: string; current_balance: number | string };
+  paidCount: number;
+  remainingCount: number;
+  nextDue: string | null;
+  totalInterestRemaining: number;
+}>): string[] {
+  if (!overviews.length) return [];
+  const lines = ["", bold("🏦 Préstamos activos")];
+  let debt = 0;
+  let receivable = 0;
+  for (const item of overviews.slice(0, 5)) {
+    const balance = toNumber(item.loan.current_balance);
+    if (item.loan.direction === "debt") debt += balance;
+    else receivable += balance;
+    const total = item.paidCount + item.remainingCount;
+    lines.push(
+      `• ${bold(item.loan.name)} (${item.loan.direction === "debt" ? "deuda" : "me deben"}): ${formatCOP(balance)} · faltan ${item.remainingCount}/${total} cuotas${item.nextDue ? ` · próx. ${formatDateHuman(item.nextDue)}` : ""}`,
+    );
+  }
+  lines.push(`Deuda pendiente: ${bold(formatCOP(debt))} · Me deben: ${bold(formatCOP(receivable))}`);
+  return lines;
+}
+
 async function showSummary(user: UserRow, chatId: number, monthDate: string, messageId?: number): Promise<void> {
-  const snapshot = await getMonthlySnapshot(user.id, monthDate);
-  const categories = await getCategories(user.id);
+  const [snapshot, categories, loans] = await Promise.all([
+    getMonthlySnapshot(user.id, monthDate),
+    getCategories(user.id),
+    getLoansOverview(user.id),
+  ]);
   const s = mergeSettings(user.settings);
   const lines = [
     bold(`📊 Resumen ${monthDate.slice(0, 7)}`),
@@ -310,7 +338,24 @@ async function showSummary(user: UserRow, chatId: number, monthDate: string, mes
     const pct = Math.round((snapshot.expense / s.global_budget) * 100);
     lines.push("", `Presupuesto global: ${pct}% de ${formatCOP(s.global_budget)}`);
   }
+  lines.push(...loansSummaryLines(loans));
   await replyTo(chatId, lines.join("\n"), mainMenu(), messageId);
+}
+
+async function showLoans(user: UserRow, chatId: number, messageId?: number): Promise<void> {
+  const loans = await getLoansOverview(user.id);
+  const lines = [bold("🏦 Préstamos")];
+  if (!loans.length) {
+    lines.push("", "No tienes préstamos activos. Puedes simular o crear un préstamo desde la web.");
+  } else {
+    lines.push(...loansSummaryLines(loans).slice(1));
+  }
+  const keyboard: InlineButton[][] = [];
+  const webUrl = env.appUrl() ? `${env.appUrl()}/prestamos` : "";
+  if (webUrl) keyboard.push([{ text: "📱 Abrir préstamos en la web", url: webUrl }]);
+  keyboard.push([{ text: "🔄 Actualizar", callback_data: "menu:prestamos" }]);
+  keyboard.push(...mainMenu());
+  await replyTo(chatId, lines.join("\n"), keyboard, messageId);
 }
 
 async function showAccounts(user: UserRow, chatId: number, messageId?: number): Promise<void> {
@@ -414,6 +459,8 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
       return showRecurring(user, chatId, false, messageId);
     case "pendientes":
       return showRecurring(user, chatId, true, messageId);
+    case "prestamos":
+      return showLoans(user, chatId, messageId);
     case "ajustes": {
       const view = settingsView(user, "home");
       return replyTo(chatId, view.text, view.keyboard, messageId);
@@ -435,7 +482,7 @@ async function handleSection(user: UserRow, chatId: number, section: string, mes
           "",
           "Importar con IA: envíame una <b>nota de voz</b>, una <b>foto</b> de tu cuaderno o un archivo <b>Excel (.xlsx)/CSV</b>. Te muestro lo extraído y tú confirmas antes de guardar.",
           "",
-          "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /ajustes · /login",
+          "Comandos: /resumen · /cuentas · /presupuestos · /recurrentes · /prestamos · /ajustes · /login",
           "",
           "Si no es claro si es gasto o ingreso, te pregunto con botones antes de registrar.",
           "Tras registrar puedes cambiar la categoría o la cuenta, o deshacer con los botones.",
@@ -485,6 +532,8 @@ async function handleCommand(
       return showRecurring(user, chatId);
     case "pendientes":
       return showRecurring(user, chatId, true);
+    case "prestamos":
+      return showLoans(user, chatId);
     case "ajustes":
       return handleSection(user, chatId, "ajustes");
     case "deshacer": {
@@ -722,6 +771,43 @@ async function handleCallback(
 
   if (parts[0] === "recnl" && (parts[1] === "yes" || parts[1] === "no")) {
     return handleRecurringDraftCallback(userId, chatId, messageId, callbackQueryId, parts[1], parts[2] || "");
+  }
+
+  // Pago de cuota de préstamo desde recordatorio.
+  if (parts[0] === "loan" && parts[1] === "pay") {
+    const loanId = expandId(parts[2] || "");
+    const installmentId = expandId(parts[3] || "");
+    if (!loanId || !installmentId) return answerCallbackQuery(callbackQueryId, "Enlace inválido");
+    try {
+      const result = await payLoanInstallment(userId, loanId, installmentId, "telegram");
+      if (result.status === "ok") {
+        await answerCallbackQuery(callbackQueryId, "Pago registrado");
+        await editMessageText(
+          chatId,
+          messageId,
+          [
+            `✅ ${bold("Cuota registrada")}`,
+            `Cuota ${result.installment_number ?? ""} · ${bold(formatCOP(result.payment ?? 0))}`,
+            `Saldo pendiente: ${bold(formatCOP(result.current_balance ?? 0))}`,
+            result.loan_status === "paid" ? "🎉 Préstamo pagado en su totalidad." : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        );
+      } else if (result.status === "already_paid") {
+        await answerCallbackQuery(callbackQueryId, "Esta cuota ya fue pagada");
+      } else if (result.status === "loan_not_active") {
+        await answerCallbackQuery(callbackQueryId, "Este préstamo ya no está activo");
+      } else if (result.status === "not_next") {
+        await answerCallbackQuery(callbackQueryId, "Primero registra la cuota anterior");
+      } else {
+        await answerCallbackQuery(callbackQueryId, "No encontré esa cuota");
+      }
+    } catch (err) {
+      console.error("[loan/pay]", err);
+      await answerCallbackQuery(callbackQueryId, "No se pudo registrar el pago");
+    }
+    return;
   }
 
   // Aclaración de tipo (gasto vs ingreso) para movimientos ambiguos.
