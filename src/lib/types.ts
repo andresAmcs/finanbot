@@ -84,6 +84,7 @@ export interface RecurringRuleRow {
   account_id: string;
   frequency: Frequency;
   day_of_month: number | null;
+  days_of_month?: number[] | null;
   next_due: string;
   confirm_before_posting: boolean;
   pending_confirmation: boolean;

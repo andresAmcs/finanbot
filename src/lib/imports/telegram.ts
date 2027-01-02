@@ -12,7 +12,8 @@ import {
   type TelegramMessage,
 } from "../telegram";
 import type { ImportItem, ImportSource, UserRow } from "../types";
-import { nextDueFor } from "../recurring";
+import { normalizeText } from "../parser/rules";
+import { nextDueFor, normalizeDaysOfMonth } from "../recurrence";
 import { expandId, shortId } from "../shortid";
 import type { Frequency } from "../types";
 import { cancelImportBatch, confirmImportBatch, createImportBatch, getImportBatch } from "./batches";
@@ -285,24 +286,38 @@ export async function handleImportCallback(
         await editOrSend(chatId, messageId, "Esta importación ya fue procesada.");
         return;
       }
-      const recurringItems: RecurringImportItem[] = previous.items.map((item) => {
-        const rawDay = Number(item.occurred_on.slice(8, 10)) || 1;
-        const day = Math.min(28, Math.max(1, rawDay));
-        const frequency: Frequency = "monthly";
-        return {
+      const frequency: Frequency = "monthly";
+      const groupedRecurring = new Map<string, RecurringImportItem>();
+      for (const item of previous.items) {
+        const rawDay = Math.min(28, Math.max(1, Number(item.occurred_on.slice(8, 10)) || 1));
+        const key = `${normalizeText(item.description)}|${item.type}|${item.amount}`;
+        const existing = groupedRecurring.get(key);
+        if (existing) {
+          const mergedDays = normalizeDaysOfMonth([...(existing.days_of_month ?? []), rawDay]);
+          existing.days_of_month = mergedDays;
+          existing.day_of_month = mergedDays[0];
+          existing.next_due = nextDueFor(frequency, mergedDays);
+          if (item.warning) {
+            existing.warning = existing.warning ? `${existing.warning} · ${item.warning}` : item.warning;
+          }
+          continue;
+        }
+        groupedRecurring.set(key, {
           type: item.type,
           name: item.description,
           amount: item.amount,
-          day_of_month: day,
+          day_of_month: rawDay,
+          days_of_month: [rawDay],
           frequency,
-          next_due: nextDueFor(frequency, day),
+          next_due: nextDueFor(frequency, [rawDay]),
           category_id: item.category_id,
           category_name: item.category_name,
           account_id: item.account_id,
           account_name: item.account_name,
           warning: item.warning ?? null,
-        };
-      });
+        });
+      }
+      const recurringItems: RecurringImportItem[] = Array.from(groupedRecurring.values());
       await cancelImportBatch(userId, batchId);
       const recurringBatch = await createRecurringImportBatch(userId, previous.source, previous.filename, recurringItems);
       const token = shortId(recurringBatch.id);

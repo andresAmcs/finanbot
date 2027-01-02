@@ -1,5 +1,6 @@
 import { escapeHtml, formatCOP, formatDateHuman, todayInBogota, toNumber } from "../format";
 import { getOnboardingState, markOnboardingStep, saveInitialBalances, type OnboardingState } from "../onboarding";
+import { formatDaysOfMonth, normalizeDaysOfMonth } from "../recurrence";
 import { extractAmounts, matchAccount, matchKeyword, normalizeText } from "../parser/rules";
 import {
   cancelPendingRecurring,
@@ -208,12 +209,25 @@ async function resolveTemplateCategory(
   )?.id ?? null;
 }
 
+function recurringDaysLabel(rule: RecurringRuleRow): string {
+  if (rule.frequency !== "monthly") return "";
+  const days = normalizeDaysOfMonth(
+    rule.days_of_month && rule.days_of_month.length
+      ? rule.days_of_month
+      : rule.day_of_month
+        ? [rule.day_of_month]
+        : [],
+  );
+  if (!days.length) return "";
+  return days.length > 1 ? ` · días ${formatDaysOfMonth(days)}` : ` · día ${days[0]}`;
+}
+
 function recurringConfirmation(rule: RecurringRuleRow, accountName: string, categoryName: string): string {
   return [
     "✅ Recurrente creado",
     `${bold(rule.name)} · ${bold(formatCOP(rule.amount))}`,
     `Cuenta: ${escapeHtml(accountName)} · Categoría: ${escapeHtml(categoryName)}`,
-    `Frecuencia: ${FREQUENCY_LABELS[rule.frequency]}${rule.day_of_month ? ` · día ${rule.day_of_month}` : ""}`,
+    `Frecuencia: ${FREQUENCY_LABELS[rule.frequency]}${recurringDaysLabel(rule)}`,
     `Próximo vencimiento: ${formatDateHuman(rule.next_due)}`,
   ].join("\n");
 }
@@ -558,6 +572,7 @@ export async function handleRecurringDraftCallback(
       categoryId: category?.id ?? null,
       frequency: draft.frequency,
       dayOfMonth: draft.day_of_month,
+      daysOfMonth: draft.days_of_month && draft.days_of_month.length ? draft.days_of_month : draft.day_of_month ? [draft.day_of_month] : [],
       nextDue: draft.next_due,
       confirmBeforePosting: draft.confirm_before_posting,
     });

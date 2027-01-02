@@ -4,6 +4,7 @@ import { ArrowLeftIcon, ArrowPathIcon } from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import { Modal, useModal } from "@/components/Modal";
 import { formatCOP } from "@/lib/format";
+import { normalizeDaysOfMonth } from "@/lib/recurrence";
 import { findRecurringTemplate, RECURRING_TEMPLATES } from "@/lib/recurring-templates";
 import { apiFetch } from "@/lib/use-data";
 import type { AccountRow, CategoryRow, Frequency } from "@/lib/types";
@@ -39,7 +40,7 @@ export function RecurringTemplatesModal({
     account_id: "",
     category_id: "",
     frequency: "monthly" as Frequency,
-    day_of_month: "1",
+    days_of_month: "1",
     confirm_before_posting: true,
   });
 
@@ -68,7 +69,7 @@ export function RecurringTemplatesModal({
       account_id: accounts[0]?.id || "",
       category_id: category?.id || "",
       frequency: template.frequency,
-      day_of_month: String(template.dayOfMonth),
+      days_of_month: String(template.dayOfMonth),
       confirm_before_posting: true,
     });
   }
@@ -88,9 +89,9 @@ export function RecurringTemplatesModal({
       setError("Selecciona una cuenta.");
       return;
     }
-    const day = form.frequency === "monthly" ? Number(form.day_of_month) : null;
-    if (form.frequency === "monthly" && (!Number.isInteger(day) || (day ?? 0) < 1 || (day ?? 0) > 28)) {
-      setError("El día de pago debe estar entre 1 y 28.");
+    const days = form.frequency === "monthly" ? normalizeDaysOfMonth(form.days_of_month) : [];
+    if (form.frequency === "monthly" && !days.length) {
+      setError("Ingresa al menos un día de pago entre 1 y 28 (ej. 1, 15).");
       return;
     }
     setSaving(true);
@@ -102,7 +103,8 @@ export function RecurringTemplatesModal({
         account_id: form.account_id,
         category_id: form.category_id || null,
         frequency: form.frequency,
-        day_of_month: day,
+        day_of_month: form.frequency === "monthly" ? days[0] : null,
+        days_of_month: form.frequency === "monthly" ? days : [],
         confirm_before_posting: form.confirm_before_posting,
       });
       const message = `${form.name} · ${formatCOP(amount)} · ${FREQ_LABEL[form.frequency]}`;
@@ -249,15 +251,13 @@ export function RecurringTemplatesModal({
             </div>
             {form.frequency === "monthly" && (
               <div>
-                <label className="label">Día de pago (1-28)</label>
+                <label className="label">Días de pago (1-28, ej. 1, 15)</label>
                 <input
                   className="input"
-                  type="number"
-                  min="1"
-                  max="28"
                   required
-                  value={form.day_of_month}
-                  onChange={(e) => setForm({ ...form, day_of_month: e.target.value })}
+                  value={form.days_of_month}
+                  onChange={(e) => setForm({ ...form, days_of_month: e.target.value })}
+                  placeholder="1, 15"
                 />
               </div>
             )}

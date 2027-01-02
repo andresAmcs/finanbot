@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { advanceDueForRule, formatDaysOfMonth, normalizeDaysOfMonth } from "../src/lib/recurrence";
 import { detectRecurringIntent } from "../src/lib/recurring-intent";
 import { nextDueFor } from "../src/lib/recurring";
 import type { AccountRow, CategoryRow } from "../src/lib/types";
@@ -58,4 +59,14 @@ test("nextDueFor calcula la próxima fecha mensual respetando el día", () => {
   assert.equal(nextDueFor("monthly", 5, "2026-12-23"), "2027-01-05");
   assert.equal(nextDueFor("monthly", 28, "2026-12-23"), "2026-12-28");
   assert.equal(nextDueFor("weekly", null, "2026-12-23"), "2026-12-30");
+});
+
+test("soporta varios días de pago en una misma regla mensual", () => {
+  assert.deepEqual(normalizeDaysOfMonth("15, 1, 15"), [1, 15]);
+  assert.equal(formatDaysOfMonth([1, 15]), "1 y 15");
+  assert.equal(nextDueFor("monthly", [1, 15], "2027-01-01"), "2027-01-01");
+  assert.equal(nextDueFor("monthly", [1, 15], "2027-01-10"), "2027-01-15");
+  assert.equal(nextDueFor("monthly", [1, 15], "2027-01-20"), "2027-02-01");
+  assert.equal(advanceDueForRule("2027-01-01", "monthly", [1, 15]), "2027-01-15");
+  assert.equal(advanceDueForRule("2027-01-15", "monthly", [1, 15]), "2027-02-01");
 });

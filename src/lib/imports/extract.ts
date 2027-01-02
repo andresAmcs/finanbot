@@ -2,7 +2,7 @@ import { z } from "zod";
 import { geminiGenerate } from "../ai/gemini";
 import { isValidDate, todayInBogota } from "../format";
 import { matchAccount, matchKeyword, normalizeText } from "../parser/rules";
-import { nextDueFor } from "../recurring";
+import { nextDueFor, normalizeDaysOfMonth } from "../recurrence";
 import { getAccounts, getCategories } from "../repo";
 import type { AccountRow, CategoryRow, Frequency, ImportItem, ImportSummary } from "../types";
 
@@ -13,6 +13,7 @@ export interface RecurringImportItem {
   name: string;
   amount: number;
   day_of_month: number;
+  days_of_month: number[];
   frequency: Frequency;
   next_due: string;
   category_id: string | null;
@@ -307,6 +308,7 @@ const RawRecurringItemSchema = z.object({
   name: z.string().optional().nullable(),
   description: z.string().optional().nullable(),
   day_of_month: z.union([z.number(), z.string()]).optional().nullable(),
+  days_of_month: z.union([z.array(z.union([z.number(), z.string()])), z.string()]).optional().nullable(),
   frequency: z.string().optional().nullable(),
   category: z.string().optional().nullable(),
   account: z.string().optional().nullable(),
@@ -371,7 +373,14 @@ function normalizeRecurringItems(
     const warnings: string[] = [];
     if (raw.warning && raw.warning.trim()) warnings.push(raw.warning.trim().slice(0, 140));
 
-    const day = parseDayOfMonth(raw.day_of_month);
+    let days: number[] = [];
+    if (Array.isArray(raw.days_of_month)) {
+      days = normalizeDaysOfMonth(raw.days_of_month.map((value) => parseDayOfMonth(value)));
+    } else if (typeof raw.days_of_month === "string" && raw.days_of_month.trim()) {
+      days = normalizeDaysOfMonth((raw.days_of_month.match(/\d{1,2}/g) ?? []).map((value) => parseDayOfMonth(value)));
+    }
+    if (!days.length) days = [parseDayOfMonth(raw.day_of_month)];
+    const day = days[0];
     const frequency = parseFrequency(raw.frequency);
     const categoryResult = resolveCategory(raw.category, name, type, categories);
     if (!categoryResult.exact) {
@@ -391,8 +400,9 @@ function normalizeRecurringItems(
       name,
       amount: Math.round(amount * 100) / 100,
       day_of_month: day,
+      days_of_month: days,
       frequency,
-      next_due: nextDueFor(frequency, frequency === "monthly" ? day : null, today),
+      next_due: nextDueFor(frequency, frequency === "monthly" ? days : null, today),
       category_id: categoryResult.category?.id ?? null,
       category_name: categoryResult.category?.name ?? "Sin categoría",
       account_id: accountResult.account!.id,
@@ -400,7 +410,25 @@ function normalizeRecurringItems(
       warning: warnings.length ? warnings.join(" · ") : null,
     });
   }
-  return items;
+
+  // Agrupa conceptos repetidos con mismo nombre/tipo/monto/frecuencia en una sola regla con varios días.
+  const grouped = new Map<string, RecurringImportItem>();
+  for (const item of items) {
+    const key = `${normalizeText(item.name)}|${item.type}|${item.amount}|${item.frequency}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, item);
+      continue;
+    }
+    const mergedDays = normalizeDaysOfMonth([...(existing.days_of_month ?? []), ...(item.days_of_month ?? [])]);
+    existing.days_of_month = mergedDays;
+    existing.day_of_month = mergedDays[0];
+    existing.next_due = nextDueFor(existing.frequency, existing.frequency === "monthly" ? mergedDays : null, today);
+    if (item.warning) {
+      existing.warning = existing.warning ? `${existing.warning} · ${item.warning}` : item.warning;
+    }
+  }
+  return Array.from(grouped.values());
 }
 
 /**
@@ -435,7 +463,7 @@ export async function extractRecurringItems(input: ImportExtractionInput): Promi
     "- El usuario pidió guardar estos conceptos como RECURRENTES. Devuelve una fila por cada concepto recurrente; NO son movimientos históricos.",
     "- OBEDECE con prioridad las instrucciones del usuario: filtros de secciones (por ejemplo \"de los WANTS solo toma Espacio\"), días de pago por concepto, ignorar fechas del cuadro, excluir o incluir filas, etc. Si el usuario dice ignorar las fechas del cuadro, NO uses esas fechas.",
     "- NO extraigas filas que el usuario pidió excluir o que estén en secciones ignoradas.",
-    "- Para day_of_month (1 a 28): usa el día de pago que indique el usuario para ese concepto. Si no se indicó fecha para un concepto, usa 1 (primer día del mes). Si un mismo concepto se paga en dos días distintos, devuélvelo como DOS filas con sus respectivos días.",
+    "- Para los días de pago (1 a 28): si el usuario indica uno o varios días para un concepto, usa days_of_month con la lista de días (ej. [1, 15]). Si no se indicó fecha para un concepto, usa [1]. Si un mismo concepto se paga en dos días distintos, devuélvelo como UNA SOLA fila con days_of_month con ambos días (NO como dos filas).",
     "- Montos en COP sin decimales salvo centavos. \"20k\" = 20000, \"1.5M\" = 1500000, \"3.500\" = 3500.",
     "- type: \"expense\" si es un pago/salida recurrente; \"income\" si es un ingreso recurrente (nómina, arriendo recibido, etc.).",
     "- name: concepto corto y claro en español (máximo 80 caracteres).",
@@ -445,7 +473,7 @@ export async function extractRecurringItems(input: ImportExtractionInput): Promi
     "- Si no hay conceptos recurrentes claros, devuelve {\"items\":[]}.",
     "",
     "Devuelve SOLO un objeto JSON válido (sin markdown) con esta forma exacta:",
-    `{"items":[{"type":"expense","name":"Arriendo","amount":800000,"day_of_month":1,"frequency":"monthly","category":"Hogar","account":"Efectivo","warning":null}]}`,
+    `{"items":[{"type":"expense","name":"Arriendo","amount":800000,"days_of_month":[1],"frequency":"monthly","category":"Hogar","account":"Efectivo","warning":null},{"type":"expense","name":"Motilada","amount":18000,"days_of_month":[1,15],"frequency":"monthly","category":"Otros gastos","account":"Efectivo","warning":null}]}`,
   ].join("\n");
 
   const promptParts: string[] = [

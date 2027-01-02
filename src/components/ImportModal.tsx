@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Modal, useModal } from "@/components/Modal";
 import { formatCOP, formatDateHuman } from "@/lib/format";
 import type { RecurringImportItem } from "@/lib/imports/extract";
+import { formatDaysOfMonth, normalizeDaysOfMonth } from "@/lib/recurrence";
 import { apiFetch } from "@/lib/use-data";
 import type { ImportItem, ImportSource, ImportSummary } from "@/lib/types";
 
@@ -332,8 +333,16 @@ export function ImportModal({
                         {item.type === "income" ? "+" : "−"} {formatCOP(item.amount)}
                       </td>
                       <td className="px-2.5 py-1.5 text-muted">{FREQ_SHORT[item.frequency] || item.frequency}</td>
-                      <td className="px-2.5 py-1.5 text-right text-muted">
-                        {item.frequency === "monthly" ? item.day_of_month : "—"}
+                      <td className="px-2.5 py-1.5 text-right text-muted whitespace-nowrap">
+                        {item.frequency === "monthly"
+                          ? formatDaysOfMonth(
+                              normalizeDaysOfMonth(
+                                item.days_of_month && item.days_of_month.length
+                                  ? item.days_of_month
+                                  : [item.day_of_month],
+                              ),
+                            )
+                          : "—"}
                       </td>
                       <td className="px-2.5 py-1.5 text-muted">{item.category_name}</td>
                       <td className="px-2.5 py-1.5 text-muted">{item.account_name}</td>

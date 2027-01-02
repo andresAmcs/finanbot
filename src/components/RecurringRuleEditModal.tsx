@@ -4,6 +4,7 @@ import { PencilSquareIcon } from "@heroicons/react/24/outline";
 import { useEffect, useState } from "react";
 import { Modal, useModal } from "@/components/Modal";
 import { formatCOP, formatDateHuman } from "@/lib/format";
+import { formatDaysOfMonth, nextDueFor, normalizeDaysOfMonth } from "@/lib/recurrence";
 import { apiFetch } from "@/lib/use-data";
 import type { AccountRow, CategoryRow, Frequency, RecurringRuleRow } from "@/lib/types";
 
@@ -21,7 +22,7 @@ interface FormState {
   account_id: string;
   category_id: string;
   frequency: Frequency;
-  day_of_month: string;
+  days_of_month: string;
   next_due: string;
   confirm_before_posting: boolean;
 }
@@ -51,7 +52,7 @@ export function RecurringRuleEditModal({
     account_id: "",
     category_id: "",
     frequency: "monthly",
-    day_of_month: "1",
+    days_of_month: "1",
     next_due: "",
     confirm_before_posting: true,
   });
@@ -59,6 +60,11 @@ export function RecurringRuleEditModal({
   useEffect(() => {
     if (!open || !rule) return;
     const fallbackDay = Math.min(28, Math.max(1, Number(rule.next_due.slice(8, 10)) || 1));
+    const days = normalizeDaysOfMonth(
+      rule.days_of_month && rule.days_of_month.length
+        ? rule.days_of_month
+        : [rule.day_of_month ?? fallbackDay],
+    );
     setError("");
     setSaving(false);
     setForm({
@@ -68,7 +74,7 @@ export function RecurringRuleEditModal({
       account_id: rule.account_id,
       category_id: rule.category_id || "",
       frequency: rule.frequency,
-      day_of_month: String(rule.day_of_month ?? fallbackDay),
+      days_of_month: days.join(", "),
       next_due: rule.next_due,
       confirm_before_posting: rule.confirm_before_posting,
     });
@@ -106,11 +112,13 @@ export function RecurringRuleEditModal({
       setError("Selecciona una cuenta.");
       return;
     }
-    const day = form.frequency === "monthly" ? Number(form.day_of_month) : null;
-    if (form.frequency === "monthly" && (!Number.isInteger(day) || (day ?? 0) < 1 || (day ?? 0) > 28)) {
-      setError("El día de pago debe estar entre 1 y 28.");
+    const days = form.frequency === "monthly" ? normalizeDaysOfMonth(form.days_of_month) : [];
+    if (form.frequency === "monthly" && !days.length) {
+      setError("Ingresa al menos un día de pago entre 1 y 28 (ej. 1, 15).");
       return;
     }
+    const day = form.frequency === "monthly" ? days[0] : null;
+    const nextDue = form.next_due;
 
     const accountName = accounts.find((a) => a.id === form.account_id)?.name || "Cuenta";
     const categoryName = categories.find((c) => c.id === form.category_id)?.name || "Sin categoría";
@@ -120,8 +128,8 @@ export function RecurringRuleEditModal({
         `${form.name.trim()} · ${form.type === "income" ? "Ingreso" : "Gasto"}`,
         `Monto: ${formatCOP(amount)}`,
         `Cuenta: ${accountName} · Categoría: ${categoryName}`,
-        `Frecuencia: ${FREQ_LABEL[form.frequency]}${day ? ` · día ${day}` : ""}`,
-        `Próxima fecha: ${formatDateHuman(form.next_due)}`,
+        `Frecuencia: ${FREQ_LABEL[form.frequency]}${days.length ? ` · ${days.length > 1 ? `días ${formatDaysOfMonth(days)}` : `día ${days[0]}`}` : ""}`,
+        `Próxima fecha: ${formatDateHuman(nextDue)}`,
         form.confirm_before_posting ? "Se pedirá confirmación antes de registrar." : "Se registrará automáticamente.",
       ].join("\n"),
       confirmLabel: "Guardar cambios",
@@ -139,7 +147,8 @@ export function RecurringRuleEditModal({
         category_id: form.category_id || null,
         frequency: form.frequency,
         day_of_month: day,
-        next_due: form.next_due,
+        days_of_month: form.frequency === "monthly" ? days : [],
+        next_due: nextDue,
         confirm_before_posting: form.confirm_before_posting,
       });
       await onSaved();
@@ -190,7 +199,7 @@ export function RecurringRuleEditModal({
             </select>
           </div>
           <div>
-            <label className="label">Monto (COP)</label>
+            <label className="label">Monto por pago (COP)</label>
             <input
               className="input"
               type="number"
@@ -241,15 +250,21 @@ export function RecurringRuleEditModal({
           </div>
           {form.frequency === "monthly" && (
             <div>
-              <label className="label">Día de pago (1-28)</label>
+              <label className="label">Días de pago (1-28, ej. 1, 15)</label>
               <input
                 className="input"
-                type="number"
-                min="1"
-                max="28"
                 required
-                value={form.day_of_month}
-                onChange={(e) => setForm({ ...form, day_of_month: e.target.value })}
+                value={form.days_of_month}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const days = normalizeDaysOfMonth(value);
+                  setForm({
+                    ...form,
+                    days_of_month: value,
+                    next_due: days.length ? nextDueFor("monthly", days) : form.next_due,
+                  });
+                }}
+                placeholder="1, 15"
               />
             </div>
           )}

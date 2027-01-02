@@ -2,7 +2,7 @@ import { purgeExpiredBackups } from "../backup";
 import { env } from "../env";
 import { getDueLoanInstallments, getLoansOverview } from "../loans/repo";
 import { purgeExpiredPendingMovements } from "../pending";
-import { purgeExpiredPendingRecurring } from "../recurring";
+import { advanceDueForRule, purgeExpiredPendingRecurring } from "../recurring";
 import { formatDateHuman, formatCOP, monthStart, timeInBogota, todayInBogota, toNumber, weekdayInBogota } from "../format";
 import { mergeSettings } from "../defaults";
 import {
@@ -23,26 +23,12 @@ export interface JobResult {
   actions: string[];
 }
 
-export function advanceDue(dateStr: string, frequency: Frequency, dayOfMonth: number | null): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  if (frequency === "weekly") return addDaysUTC(dateStr, 7);
-  if (frequency === "biweekly") return addDaysUTC(dateStr, 14);
-  if (frequency === "yearly") {
-    const nextYear = y + 1;
-    const daysInMonth = new Date(Date.UTC(nextYear, m, 0)).getUTCDate();
-    return `${nextYear}-${String(m).padStart(2, "0")}-${String(Math.min(d, daysInMonth)).padStart(2, "0")}`;
-  }
-  // monthly
-  const targetMonth = m === 12 ? 1 : m + 1;
-  const targetYear = m === 12 ? y + 1 : y;
-  const daysInTarget = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
-  const day = Math.min(dayOfMonth ?? d, daysInTarget, 28);
-  return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
-function addDaysUTC(dateStr: string, days: number): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+export function advanceDue(
+  dateStr: string,
+  frequency: Frequency,
+  dayOfMonth: number | number[] | null,
+): string {
+  return advanceDueForRule(dateStr, frequency, dayOfMonth);
 }
 
 function shiftTime(hhmm: string, deltaMinutes: number): string {
@@ -220,7 +206,11 @@ async function processUser(user: UserRow, now: Date): Promise<JobResult> {
         source: "recurring",
         recurringId: rule.id,
       });
-      const next = advanceDue(rule.next_due, rule.frequency, rule.day_of_month);
+      const next = advanceDue(
+        rule.next_due,
+        rule.frequency,
+        rule.frequency === "monthly" && rule.days_of_month?.length ? rule.days_of_month : rule.day_of_month,
+      );
       await updateRuleAfterPosting(rule, next, date);
       await sendOnce(
         user.id,

@@ -6,7 +6,7 @@ import { Modal, useModal } from "@/components/Modal";
 import { formatCOP, formatDateHuman, todayInBogota } from "@/lib/format";
 import { addMonthsClamped, calculateLoan, LoanMathError, type LoanRateType, type LoanSolveMode } from "@/lib/loans/math";
 import { apiFetch } from "@/lib/use-data";
-import type { AccountRow, CategoryRow, LoanDirection } from "@/lib/types";
+import type { AccountRow, CategoryRow, LoanDirection, RecurringRuleRow } from "@/lib/types";
 
 const MODE_LABEL: Record<LoanSolveMode, string> = {
   payment: "Calcular cuota",
@@ -47,6 +47,7 @@ export function LoanCalculatorModal({
   accounts,
   categories,
   onCreated,
+  convertFromRule,
 }: {
   open: boolean;
   mode: "simulate" | "create";
@@ -54,6 +55,7 @@ export function LoanCalculatorModal({
   accounts: AccountRow[];
   categories: CategoryRow[];
   onCreated: () => Promise<void> | void;
+  convertFromRule?: RecurringRuleRow | null;
 }) {
   const modal = useModal();
   const [saving, setSaving] = useState(false);
@@ -90,6 +92,20 @@ export function LoanCalculatorModal({
         accountId: accounts[0]?.id || "",
         categoryId: "",
       });
+    } else if (convertFromRule) {
+      setForm({
+        name: convertFromRule.name,
+        direction: convertFromRule.type === "expense" ? "debt" : "receivable",
+        mode: "principal",
+        rateType: "EA",
+        principal: "",
+        ratePct: "",
+        termMonths: "",
+        payment: String(Number(convertFromRule.amount)),
+        firstDue: convertFromRule.next_due || addMonthsClamped(todayInBogota(), 1),
+        accountId: convertFromRule.account_id || accounts[0]?.id || "",
+        categoryId: convertFromRule.category_id || "",
+      });
     } else {
       setForm({
         name: "",
@@ -108,7 +124,7 @@ export function LoanCalculatorModal({
           "",
       });
     }
-  }, [open, mode, accounts, categories]);
+  }, [open, mode, accounts, categories, convertFromRule]);
 
   const preview = useMemo(() => {
     try {
@@ -165,12 +181,14 @@ export function LoanCalculatorModal({
         `Cuota: ${formatCOP(calc.payment)}${Math.abs(calc.finalPayment - calc.payment) > 1 ? ` (última ${formatCOP(calc.finalPayment)})` : ""}`,
         `Total a pagar: ${formatCOP(calc.totalPaid)} · Intereses: ${formatCOP(calc.totalInterest)}`,
         `Primera cuota: ${formatDateHuman(form.firstDue)}`,
+        ...(convertFromRule ? ["Se eliminará la regla recurrente para evitar duplicados."] : []),
       ].join("\n"),
       confirmLabel: "Crear préstamo",
     });
     if (!confirmed) return;
 
     setSaving(true);
+    const recurringRuleId = convertFromRule?.id ?? null;
     try {
       await apiFetch("/api/loans", "POST", {
         name: form.name.trim(),
@@ -185,11 +203,18 @@ export function LoanCalculatorModal({
         account_id: form.accountId || null,
         category_id: form.categoryId || null,
       });
+      if (recurringRuleId) {
+        try {
+          await apiFetch(`/api/recurring?id=${recurringRuleId}`, "DELETE");
+        } catch (delErr) {
+          console.warn("[loans] No se pudo eliminar la regla recurrente convertida:", delErr);
+        }
+      }
       await onCreated();
       onClose();
       await modal.alert({
         title: "Préstamo creado",
-        message: `${form.name.trim()} · ${formatCOP(calc.principal)} a ${calc.termMonths} cuota(s).`,
+        message: `${form.name.trim()} · ${formatCOP(calc.principal)} a ${calc.termMonths} cuota(s).${recurringRuleId ? " Se eliminó la regla recurrente para evitar duplicados." : ""}`,
         tone: "success",
       });
     } catch (err) {
@@ -205,15 +230,23 @@ export function LoanCalculatorModal({
       onClose={() => {
         if (!saving) onClose();
       }}
-      title={mode === "simulate" ? "Simulador de préstamo" : "Nuevo préstamo"}
+      title={mode === "simulate" ? "Simulador de préstamo" : convertFromRule ? "Convertir recurrente en préstamo" : "Nuevo préstamo"}
       subtitle={
         mode === "simulate"
           ? "Deja vacío o elige qué dato quieres calcular: cuota, plazo, tasa o capital."
-          : "Define el préstamo y revisa la tabla de amortización antes de crearlo."
+          : convertFromRule
+            ? `Convierte "${convertFromRule.name}" en préstamo; al crearlo se eliminará la regla recurrente.`
+            : "Define el préstamo y revisa la tabla de amortización antes de crearlo."
       }
       size="xl"
     >
       <form onSubmit={submit} className="space-y-3">
+        {convertFromRule && (
+          <div className="rounded-md border border-line bg-warning-soft p-2 text-[11px] text-warning">
+            Estás convirtiendo la regla recurrente <b>{convertFromRule.name}</b> ({formatCOP(convertFromRule.amount)}) en un
+            préstamo. Al crearlo se eliminará la regla recurrente para evitar que el pago se registre dos veces.
+          </div>
+        )}
         {mode === "create" && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
             <div className="col-span-2">

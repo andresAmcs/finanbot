@@ -1,12 +1,14 @@
 "use client";
 
-import { ArrowPathIcon, ClockIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, BanknotesIcon, ClockIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
+import { LoanCalculatorModal } from "@/components/LoanCalculatorModal";
 import { useModal } from "@/components/Modal";
 import { RecurringRuleEditModal } from "@/components/RecurringRuleEditModal";
 import { RecurringTemplatesModal } from "@/components/RecurringTemplatesModal";
 import { formatCOP, formatDateHuman, todayInBogota } from "@/lib/format";
+import { formatDaysOfMonth, nextDueFor, normalizeDaysOfMonth } from "@/lib/recurrence";
 import { apiFetch, useData } from "@/lib/use-data";
 import type { Frequency, RecurringRuleRow } from "@/lib/types";
 
@@ -16,6 +18,7 @@ export default function RecurrentesPage() {
   const [busy, setBusy] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringRuleRow | null>(null);
+  const [loanRule, setLoanRule] = useState<RecurringRuleRow | null>(null);
   const [form, setForm] = useState({
     name: "",
     type: "expense" as "expense" | "income",
@@ -23,6 +26,7 @@ export default function RecurrentesPage() {
     account_id: "",
     category_id: "",
     frequency: "monthly" as Frequency,
+    days_of_month: "1",
     next_due: todayInBogota(),
     confirm_before_posting: true,
   });
@@ -34,9 +38,27 @@ export default function RecurrentesPage() {
   const { recurring, accounts, categories } = data;
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name || "—";
   const categoryName = (id: string | null) => categories.find((c) => c.id === id)?.name || "—";
+  const ruleSchedule = (r: RecurringRuleRow) => {
+    if (r.frequency !== "monthly") return r.frequency;
+    const days = normalizeDaysOfMonth(
+      r.days_of_month && r.days_of_month.length ? r.days_of_month : r.day_of_month ? [r.day_of_month] : [],
+    );
+    if (days.length > 1) return `mensual · días ${formatDaysOfMonth(days)}`;
+    if (days.length === 1) return `mensual · día ${days[0]}`;
+    return "mensual";
+  };
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
+    const days = form.frequency === "monthly" ? normalizeDaysOfMonth(form.days_of_month) : [];
+    if (form.frequency === "monthly" && !days.length) {
+      await modal.alert({
+        title: "Día de pago inválido",
+        message: "Ingresa al menos un día entre 1 y 28 (ej. 1, 15).",
+        tone: "danger",
+      });
+      return;
+    }
     setBusy(true);
     const name = form.name;
     try {
@@ -47,6 +69,8 @@ export default function RecurrentesPage() {
         account_id: form.account_id,
         category_id: form.category_id || null,
         frequency: form.frequency,
+        day_of_month: form.frequency === "monthly" ? days[0] : null,
+        days_of_month: form.frequency === "monthly" ? days : [],
         next_due: form.next_due,
         confirm_before_posting: form.confirm_before_posting,
       });
@@ -133,14 +157,18 @@ export default function RecurrentesPage() {
                   )}
                 </div>
                 <div className="text-[11px] text-muted mt-0.5">
-                  {categoryName(r.category_id)} · {accountName(r.account_id)} · {r.frequency} · próx. {formatDateHuman(r.next_due)}
+                  {categoryName(r.category_id)} · {accountName(r.account_id)} · {ruleSchedule(r)} · próx. {formatDateHuman(r.next_due)}
                 </div>
               </div>
               <div className="font-bold text-xs text-ink">{formatCOP(r.amount)}</div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button onClick={() => setEditing(r)} className="btn btn-ghost btn-xs">
                   <PencilSquareIcon className="h-3 w-3" />
                   Editar
+                </button>
+                <button onClick={() => setLoanRule(r)} className="btn btn-ghost btn-xs">
+                  <BanknotesIcon className="h-3 w-3" />
+                  A préstamo
                 </button>
                 <button onClick={() => void toggle(r.id, !r.active)} className="btn btn-ghost btn-xs">
                   {r.active ? "Pausar" : "Activar"}
@@ -187,13 +215,45 @@ export default function RecurrentesPage() {
           </div>
           <div>
             <label className="label">Frecuencia</label>
-            <select className="select" value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value as Frequency })}>
+            <select
+              className="select"
+              value={form.frequency}
+              onChange={(e) => {
+                const frequency = e.target.value as Frequency;
+                const days = normalizeDaysOfMonth(form.days_of_month);
+                setForm({
+                  ...form,
+                  frequency,
+                  next_due: frequency === "monthly" && days.length ? nextDueFor("monthly", days) : form.next_due,
+                });
+              }}
+            >
               <option value="weekly">Semanal</option>
               <option value="biweekly">Quincenal</option>
               <option value="monthly">Mensual</option>
               <option value="yearly">Anual</option>
             </select>
           </div>
+          {form.frequency === "monthly" && (
+            <div>
+              <label className="label">Días de pago (1-28, ej. 1, 15)</label>
+              <input
+                className="input"
+                required
+                value={form.days_of_month}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const days = normalizeDaysOfMonth(value);
+                  setForm({
+                    ...form,
+                    days_of_month: value,
+                    next_due: days.length ? nextDueFor("monthly", days) : form.next_due,
+                  });
+                }}
+                placeholder="1, 15"
+              />
+            </div>
+          )}
           <div>
             <label className="label">Próxima fecha</label>
             <input className="input" type="date" required value={form.next_due} onChange={(e) => setForm({ ...form, next_due: e.target.value })} />
@@ -222,6 +282,15 @@ export default function RecurrentesPage() {
         categories={categories}
         onClose={() => setEditing(null)}
         onSaved={refresh}
+      />
+      <LoanCalculatorModal
+        open={loanRule !== null}
+        mode="create"
+        onClose={() => setLoanRule(null)}
+        accounts={accounts}
+        categories={categories}
+        onCreated={refresh}
+        convertFromRule={loanRule}
       />
     </AppShell>
   );

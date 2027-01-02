@@ -1,5 +1,6 @@
 import { escapeHtml, formatCOP } from "../format";
 import { markOnboardingStep } from "../onboarding";
+import { formatDaysOfMonth, normalizeDaysOfMonth } from "../recurrence";
 import { db } from "../supabase";
 import { bold } from "../telegram";
 import type { Frequency, ImportSource } from "../types";
@@ -33,7 +34,8 @@ export function monthlyEquivalent(item: RecurringImportItem): number {
   if (item.frequency === "weekly") return (item.amount * 52) / 12;
   if (item.frequency === "biweekly") return (item.amount * 26) / 12;
   if (item.frequency === "yearly") return item.amount / 12;
-  return item.amount;
+  const days = item.days_of_month?.length ?? 1;
+  return item.amount * Math.max(1, days);
 }
 
 export function summarizeRecurringImport(items: RecurringImportItem[]): RecurringImportSummary {
@@ -148,7 +150,13 @@ export function formatRecurringImportPreview(
   lines.push("", bold(shown.length < items.length ? `Detalle (mostrando ${shown.length} de ${items.length})` : "Detalle"));
   shown.forEach((item, index) => {
     const name = item.name.length > 60 ? `${item.name.slice(0, 59)}…` : item.name;
-    const dayText = item.frequency === "monthly" ? ` · día ${item.day_of_month}` : "";
+    const days = normalizeDaysOfMonth(item.days_of_month?.length ? item.days_of_month : [item.day_of_month]);
+    const dayText =
+      item.frequency === "monthly"
+        ? days.length > 1
+          ? ` · días ${formatDaysOfMonth(days)}`
+          : ` · día ${days[0] ?? item.day_of_month}`
+        : "";
     const sign = item.type === "income" ? "+" : "−";
     lines.push(
       `${index + 1}. ${escapeHtml(name)} · ${bold(`${sign}${formatCOP(item.amount)}`)} · ${FREQUENCY_SHORT[item.frequency]}${dayText} · ${escapeHtml(item.category_name)} · ${escapeHtml(item.account_name)}${item.warning ? " ⚠️" : ""}`,

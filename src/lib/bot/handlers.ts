@@ -10,6 +10,7 @@ import { getLoansOverview, payLoanInstallment } from "../loans/repo";
 import { clearAuthAttempts, consumeAuthAttempt } from "../rate-limit";
 import { parseNaturalLanguage } from "../parser";
 import { matchKeyword } from "../parser/rules";
+import { formatDaysOfMonth, normalizeDaysOfMonth } from "../recurrence";
 import {
   cancelPendingMovement,
   claimPendingMovement,
@@ -36,6 +37,12 @@ import { expandId, shortId } from "../shortid";
 import { answerCallbackQuery, bold, editMessageText, sendMessage, type InlineButton, type TelegramUpdate } from "../telegram";
 import type { AccountRow, CategoryRow, TransactionRow, UserRow, UserSettings } from "../types";
 import { budgetKeyboard, mainMenu, reminderKeyboard, settingsMenu, summaryKeyboard, txActions } from "./keyboards";
+import {
+  handleLoanConvertPromptReply,
+  handleRecurringLoanPick,
+  isLoanConvertPrompt,
+  sendRecurringPickerForLoan,
+} from "./loans";
 import {
   buildOnboardingView,
   handleOnboardingCallback,
@@ -410,8 +417,16 @@ async function showRecurring(user: UserRow, chatId: number, onlyPending = false,
   } else {
     for (const r of rules) {
       const acc = accounts.find((a) => a.id === r.account_id);
+      let schedule: string = r.frequency;
+      if (r.frequency === "monthly") {
+        const days = normalizeDaysOfMonth(
+          r.days_of_month && r.days_of_month.length ? r.days_of_month : r.day_of_month ? [r.day_of_month] : [],
+        );
+        if (days.length > 1) schedule = `mensual · días ${formatDaysOfMonth(days)}`;
+        else if (days.length === 1) schedule = `mensual · día ${days[0]}`;
+      }
       lines.push(
-        `• ${r.name}: ${formatCOP(r.amount)} · ${r.frequency} · próx. ${formatDateHuman(r.next_due)} · ${acc?.name || ""}${r.pending_confirmation ? " ⏳" : ""}`,
+        `• ${r.name}: ${formatCOP(r.amount)} · ${schedule} · próx. ${formatDateHuman(r.next_due)} · ${acc?.name || ""}${r.pending_confirmation ? " ⏳" : ""}`,
       );
     }
   }
@@ -421,12 +436,12 @@ async function showRecurring(user: UserRow, chatId: number, onlyPending = false,
       { text: `✅ ${r.name}`, callback_data: `rec:yes:${shortId(r.id)}:${r.next_due}` },
       { text: `⏭️ Omitir`, callback_data: `rec:no:${shortId(r.id)}:${r.next_due}` },
     ]);
-  await replyTo(
-    chatId,
-    lines.join("\n"),
-    pendingButtons.length ? [...pendingButtons, ...mainMenu()] : mainMenu(),
-    messageId,
-  );
+  const rows: InlineButton[][] = [...pendingButtons];
+  if (!onlyPending && rules.length > 0) {
+    rows.push([{ text: "🏦 Convertir recurrente en préstamo", callback_data: "rec:toploan" }]);
+  }
+  rows.push(...mainMenu());
+  await replyTo(chatId, lines.join("\n"), rows, messageId);
 }
 
 async function sendLoginCode(user: UserRow, chatId: number, messageId?: number): Promise<void> {
@@ -959,6 +974,15 @@ async function handleCallback(
     return handleRecurringImportCallback(userId, chatId, messageId, callbackQueryId, parts[1], parts[2] || "");
   }
 
+  if (parts[0] === "rec" && parts[1] === "toploan") {
+    await answerCallbackQuery(callbackQueryId, "");
+    return sendRecurringPickerForLoan(userId, chatId, messageId);
+  }
+
+  if (parts[0] === "rec" && parts[1] === "loanpick") {
+    return handleRecurringLoanPick(userId, chatId, messageId, callbackQueryId, parts[2] || "");
+  }
+
   // Confirmación de recurrentes: reclamamos la regla de forma atómica para que
   // un doble tap simultáneo no registre el mismo movimiento dos veces.
   if (parts[0] === "rec" && (parts[1] === "yes" || parts[1] === "no")) {
@@ -975,7 +999,11 @@ async function handleCallback(
     if (!ruleRaw) return answerCallbackQuery(callbackQueryId, "Ya fue procesada");
     const rule = ruleRaw as import("../types").RecurringRuleRow;
 
-    const nextDue = advanceDue(rule.next_due, rule.frequency, rule.day_of_month);
+    const nextDue = advanceDue(
+      rule.next_due,
+      rule.frequency,
+      rule.frequency === "monthly" && rule.days_of_month?.length ? rule.days_of_month : rule.day_of_month,
+    );
     // Solo una de dos pulsaciones simultáneas logra cambiar pending_confirmation a false.
     const { data: claimed } = await db().from("recurring_rules")
       .update({
@@ -1096,6 +1124,8 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
       const replyToText = msg.reply_to_message?.text || "";
       if (replyToText && isOnboardingPrompt(replyToText)) {
         await handleOnboardingPromptReply(user, msg.chat.id, replyToText, text);
+      } else if (replyToText && isLoanConvertPrompt(replyToText)) {
+        await handleLoanConvertPromptReply(user, msg.chat.id, replyToText, text);
       } else {
         const promptField = msg.reply_to_message?.text ? detectPromptField(msg.reply_to_message.text) : null;
         if (promptField && msg.reply_to_message) {

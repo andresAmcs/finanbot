@@ -1,7 +1,10 @@
-import { addDays, todayInBogota, toNumber } from "./format";
+import { todayInBogota, toNumber } from "./format";
 import { markOnboardingStep } from "./onboarding";
+import { nextDueFor, normalizeDaysOfMonth } from "./recurrence";
 import { db } from "./supabase";
 import type { Frequency, RecurringRuleRow } from "./types";
+
+export { advanceDueForRule, formatDaysOfMonth, nextDueFor, normalizeDaysOfMonth } from "./recurrence";
 
 export class RecurringMigrationError extends Error {
   constructor() {
@@ -14,31 +17,6 @@ function isMissing(error: { code?: string } | null | undefined): boolean {
   return Boolean(error && (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202" || error.code === "42883"));
 }
 
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-export function nextDueFor(
-  frequency: Frequency,
-  dayOfMonth: number | null | undefined,
-  today: string = todayInBogota(),
-): string {
-  if (frequency === "weekly") return addDays(today, 7);
-  if (frequency === "biweekly") return addDays(today, 14);
-  if (frequency === "yearly") {
-    const [y, m] = today.split("-").map(Number);
-    const day = Math.min(Math.max(dayOfMonth || Number(today.slice(8, 10)), 1), 28);
-    const daysInMonth = new Date(Date.UTC(y + 1, m, 0)).getUTCDate();
-    return `${y + 1}-${pad2(m)}-${pad2(Math.min(day, daysInMonth))}`;
-  }
-  const [y, m, d] = today.split("-").map(Number);
-  const day = Math.min(Math.max(dayOfMonth || d, 1), 28);
-  if (day >= d) return `${y}-${pad2(m)}-${pad2(day)}`;
-  const nextMonth = m === 12 ? 1 : m + 1;
-  const nextYear = m === 12 ? y + 1 : y;
-  return `${nextYear}-${pad2(nextMonth)}-${pad2(day)}`;
-}
-
 export interface CreateRecurringInput {
   name: string;
   type: "expense" | "income";
@@ -47,15 +25,25 @@ export interface CreateRecurringInput {
   categoryId?: string | null;
   frequency: Frequency;
   dayOfMonth?: number | null;
+  daysOfMonth?: number[] | null;
   nextDue?: string;
   confirmBeforePosting?: boolean;
 }
 
 export async function createRecurringRule(userId: number, input: CreateRecurringInput): Promise<RecurringRuleRow> {
+  const today = todayInBogota();
+  let days: number[] = [];
+  if (input.frequency === "monthly") {
+    days = normalizeDaysOfMonth(
+      input.daysOfMonth && input.daysOfMonth.length
+        ? input.daysOfMonth
+        : input.dayOfMonth ?? [Number(today.slice(8, 10))],
+    );
+    if (!days.length) days = [Number(today.slice(8, 10)) || 1];
+  }
   const dayOfMonth =
-    input.frequency === "monthly"
-      ? Math.min(Math.max(input.dayOfMonth ?? Number(todayInBogota().slice(8, 10)), 1), 28)
-      : input.dayOfMonth ?? null;
+    input.frequency === "monthly" ? days[0] : input.dayOfMonth != null ? Math.min(28, Math.max(1, input.dayOfMonth)) : null;
+  const nextDue = input.nextDue ?? nextDueFor(input.frequency, input.frequency === "monthly" ? days : dayOfMonth, today);
   const { data, error } = await db()
     .from("recurring_rules")
     .insert({
@@ -67,12 +55,16 @@ export async function createRecurringRule(userId: number, input: CreateRecurring
       category_id: input.categoryId ?? null,
       frequency: input.frequency,
       day_of_month: dayOfMonth,
-      next_due: input.nextDue ?? nextDueFor(input.frequency, dayOfMonth),
+      days_of_month: input.frequency === "monthly" ? days : [],
+      next_due: nextDue,
       confirm_before_posting: input.confirmBeforePosting ?? true,
     })
     .select()
     .single();
-  if (error) throw error;
+  if (error) {
+    if (isMissing(error)) throw new RecurringMigrationError();
+    throw error;
+  }
 
   // El onboarding no debe fallar si la migración 008 aún no se ejecutó.
   try {
@@ -93,15 +85,26 @@ export interface PendingRecurringRow {
   category_id: string | null;
   frequency: Frequency;
   day_of_month: number | null;
+  days_of_month?: number[] | null;
   next_due: string;
   confirm_before_posting: boolean;
   status: "pending" | "confirmed" | "cancelled";
   expires_at: string;
 }
 
-export type PendingRecurringInput = Omit<PendingRecurringRow, "id" | "user_id" | "status" | "expires_at"> & {
+export interface PendingRecurringInput {
   userId: number;
-};
+  name: string;
+  type: "expense" | "income";
+  amount: number;
+  account_id: string | null;
+  category_id: string | null;
+  frequency: Frequency;
+  day_of_month: number | null;
+  days_of_month?: number[] | null;
+  next_due: string;
+  confirm_before_posting: boolean;
+}
 
 export async function createPendingRecurring(input: PendingRecurringInput): Promise<PendingRecurringRow> {
   const now = new Date().toISOString();
@@ -123,6 +126,12 @@ export async function createPendingRecurring(input: PendingRecurringInput): Prom
       category_id: input.category_id,
       frequency: input.frequency,
       day_of_month: input.day_of_month,
+      days_of_month:
+        input.days_of_month && input.days_of_month.length
+          ? normalizeDaysOfMonth(input.days_of_month)
+          : input.day_of_month
+            ? [input.day_of_month]
+            : [],
       next_due: input.next_due,
       confirm_before_posting: input.confirm_before_posting,
     })
