@@ -20,7 +20,12 @@ const CreateSchema = z.object({
 const UpdateSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(100).optional(),
+  type: z.enum(["expense", "income"]).optional(),
   amount: z.number().positive().optional(),
+  account_id: z.string().uuid().optional(),
+  category_id: z.string().uuid().nullable().optional(),
+  frequency: z.enum(["weekly", "biweekly", "monthly", "yearly"]).optional(),
+  day_of_month: z.number().int().min(1).max(28).nullable().optional(),
   next_due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   confirm_before_posting: z.boolean().optional(),
   active: z.boolean().optional(),

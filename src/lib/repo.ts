@@ -142,13 +142,14 @@ export async function getTransactions(userId: number, opts?: {
   return (data || []) as TransactionRow[];
 }
 
-export async function getRecurringRules(userId: number): Promise<RecurringRuleRow[]> {
-  const { data, error } = await db()
+export async function getRecurringRules(userId: number, includeInactive = false): Promise<RecurringRuleRow[]> {
+  let query = db()
     .from("recurring_rules")
     .select("*")
     .eq("user_id", userId)
-    .eq("active", true)
     .order("next_due");
+  if (!includeInactive) query = query.eq("active", true);
+  const { data, error } = await query;
   if (error) throw error;
   return (data || []) as RecurringRuleRow[];
 }

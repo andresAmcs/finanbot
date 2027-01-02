@@ -20,7 +20,7 @@ export async function GET(request: Request) {
       getAccounts(auth),
       getCategories(auth),
       getTransactions(auth),
-      getRecurringRules(auth),
+      getRecurringRules(auth, true),
     ]);
     const snapshot = await getMonthlySnapshot(auth, month, categories, transactions);
     return NextResponse.json({

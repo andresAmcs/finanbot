@@ -1,19 +1,21 @@
 "use client";
 
-import { ArrowPathIcon, ClockIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, ClockIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useModal } from "@/components/Modal";
+import { RecurringRuleEditModal } from "@/components/RecurringRuleEditModal";
 import { RecurringTemplatesModal } from "@/components/RecurringTemplatesModal";
 import { formatCOP, formatDateHuman, todayInBogota } from "@/lib/format";
 import { apiFetch, useData } from "@/lib/use-data";
-import type { Frequency } from "@/lib/types";
+import type { Frequency, RecurringRuleRow } from "@/lib/types";
 
 export default function RecurrentesPage() {
   const { data, loading, error, refresh } = useData();
   const modal = useModal();
   const [busy, setBusy] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [editing, setEditing] = useState<RecurringRuleRow | null>(null);
   const [form, setForm] = useState({
     name: "",
     type: "expense" as "expense" | "income",
@@ -118,6 +120,11 @@ export default function RecurrentesPage() {
               <div className="flex-1 min-w-48">
                 <div className="font-semibold text-xs text-ink">
                   {r.name}{" "}
+                  {!r.active && (
+                    <span className="text-[10px] text-muted inline-flex items-center gap-1">
+                      Pausado
+                    </span>
+                  )}
                   {r.pending_confirmation && (
                     <span className="text-[10px] text-warning inline-flex items-center gap-1">
                       <ClockIcon className="h-3 w-3" />
@@ -131,6 +138,10 @@ export default function RecurrentesPage() {
               </div>
               <div className="font-bold text-xs text-ink">{formatCOP(r.amount)}</div>
               <div className="flex items-center gap-1.5">
+                <button onClick={() => setEditing(r)} className="btn btn-ghost btn-xs">
+                  <PencilSquareIcon className="h-3 w-3" />
+                  Editar
+                </button>
                 <button onClick={() => void toggle(r.id, !r.active)} className="btn btn-ghost btn-xs">
                   {r.active ? "Pausar" : "Activar"}
                 </button>
@@ -203,6 +214,14 @@ export default function RecurrentesPage() {
         accounts={accounts}
         categories={categories}
         onCreated={refresh}
+      />
+      <RecurringRuleEditModal
+        open={editing !== null}
+        rule={editing}
+        accounts={accounts}
+        categories={categories}
+        onClose={() => setEditing(null)}
+        onSaved={refresh}
       />
     </AppShell>
   );
